@@ -1,0 +1,168 @@
+import React, { useState } from 'react';
+import { Home, Play, RotateCcw, Save, Volume2, VolumeX } from 'lucide-react';
+import { GameMode } from '../game/types';
+
+interface PauseModalProps {
+  activeSlot: number;
+  gameMode: GameMode;
+  muted: boolean;
+  onResume: () => void;
+  onSave: () => void;
+  onToggleMute: () => void;
+  onNewPark: (mode: GameMode) => void;
+  onBackToTitle: () => void;
+}
+
+export const PauseModal: React.FC<PauseModalProps> = ({
+  activeSlot,
+  gameMode,
+  muted,
+  onResume,
+  onSave,
+  onToggleMute,
+  onNewPark,
+  onBackToTitle,
+}) => {
+  const [confirmReset, setConfirmReset] = useState(false);
+
+  return (
+    <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1F2937]/45 p-3 sm:p-4">
+      <div className="park-panel rounded-2xl w-full max-w-md max-h-[90dvh] overflow-y-auto touch-scroll-y p-5 sm:p-6 flex flex-col gap-4 sm:gap-5">
+        <div>
+          <h2 className="font-display font-bold text-2xl text-[#2B2A27]">Jogo Pausado</h2>
+          <p className="text-sm text-[#6E695E] mt-1">
+            Espaço {activeSlot} · {gameMode === 'sandbox' ? 'Modo Livre' : 'Modo Carreira'} — salvo automaticamente a cada 30s.
+          </p>
+        </div>
+
+        <div className="flex flex-col gap-2.5">
+          <button
+            type="button"
+            onClick={onResume}
+            className="park-btn h-12 sm:h-11 rounded-xl bg-[#E54D3C] hover:bg-[#D13F2F] text-[#FFFDF7] font-display font-semibold text-base inline-flex items-center justify-center gap-2 shadow-[0_3px_0_#A62D20] cursor-pointer"
+          >
+            <Play className="w-4 h-4 fill-current" />
+            Continuar
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onSave();
+              onResume();
+            }}
+            className="park-btn h-11 rounded-xl bg-[#22A06B] hover:bg-[#1B8759] text-[#FFFDF7] font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Save className="w-4 h-4" />
+            Salvar Progresso Agora
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleMute}
+            className="park-btn h-11 rounded-xl bg-[#F5EFE2] hover:bg-[#EAE1CE] text-[#2B2A27] border border-[#D7CEBC] font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            {muted ? <VolumeX className="w-4 h-4 text-[#8A8375]" /> : <Volume2 className="w-4 h-4 text-[#2563EB]" />}
+            {muted ? 'Som desativado (tocar para ativar)' : 'Som ativado (tocar para silenciar)'}
+          </button>
+
+          {!confirmReset ? (
+            <button
+              type="button"
+              onClick={() => setConfirmReset(true)}
+              className="park-btn h-11 rounded-xl bg-[#F5EFE2] hover:bg-[#EAE1CE] text-[#2B2A27] border border-[#D7CEBC] font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <RotateCcw className="w-4 h-4" />
+              Reiniciar este Espaço
+            </button>
+          ) : (
+            <div className="rounded-xl bg-[#FEE2E2] border border-[#FCA5A5] p-3 flex flex-col gap-2">
+              <p className="text-xs font-semibold text-[#991B1B]">
+                Tem certeza? O parque do Espaço {activeSlot} será substituído por um novo terreno.
+              </p>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmReset(false);
+                    onNewPark('career');
+                  }}
+                  className="park-btn h-10 sm:h-9 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold cursor-pointer"
+                >
+                  Novo Carreira
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setConfirmReset(false);
+                    onNewPark('sandbox');
+                  }}
+                  className="park-btn h-10 sm:h-9 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-bold cursor-pointer"
+                >
+                  Novo Modo Livre
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => setConfirmReset(false)}
+                className="park-btn h-9 sm:h-8 rounded-lg bg-[#FFFDF7] text-[#2B2A27] border border-[#D7CEBC] text-xs font-semibold cursor-pointer"
+              >
+                Cancelar
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={onBackToTitle}
+            className="park-btn h-11 sm:h-10 rounded-xl hover:bg-[#F5EFE2] text-[#5C574D] font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+          >
+            <Home className="w-4 h-4" />
+            Voltar à Tela Inicial (Trocar Espaço)
+          </button>
+        </div>
+
+        {/* Mobile Touch Controls Reference */}
+        <div className="sm:hidden pt-3 border-t border-[#E6DFCE] space-y-1 text-xs text-[#5C574D]">
+          <div>
+            <span className="font-bold text-[#2B2A27]">Arrastar com 1 ou 2 dedos:</span> Mover a câmera
+          </div>
+          <div>
+            <span className="font-bold text-[#2B2A27]">Pinça com 2 dedos:</span> Aproximar ou afastar
+          </div>
+          <div>
+            <span className="font-bold text-[#2B2A27]">Toque rápido:</span> Inspecionar, construir ou expandir terreno
+          </div>
+        </div>
+
+        {/* Desktop Controls Reference */}
+        <div className="hidden sm:grid pt-3 border-t border-[#E6DFCE] grid-cols-2 gap-y-1.5 gap-x-3 text-xs text-[#5C574D]">
+          <div>
+            <span className="font-mono-num font-bold text-[#2B2A27]">WASD / Setas</span> Mover câmera
+          </div>
+          <div>
+            <span className="font-mono-num font-bold text-[#2B2A27]">, / .</span> Girar terreno
+          </div>
+          <div>
+            <span className="font-mono-num font-bold text-[#2B2A27]">R</span> Girar construção
+          </div>
+          <div>
+            <span className="font-mono-num font-bold text-[#2B2A27]">C / Scroll</span> Centralizar / Zoom
+          </div>
+          <div>
+            <span className="font-mono-num font-bold text-[#2B2A27]">Q / 1–9 / M / X</span> Ferramentas
+          </div>
+          <div>
+            <span className="font-mono-num font-bold text-[#2B2A27]">Tab</span> Trocar categoria
+          </div>
+          <div>
+            <span className="font-mono-num font-bold text-[#2B2A27]">F / O</span> Finanças / Missões
+          </div>
+          <div>
+            <span className="font-mono-num font-bold text-[#2B2A27]">P / E / V</span> Níveis / Equipe / Notas
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+};

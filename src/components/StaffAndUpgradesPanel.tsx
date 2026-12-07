@@ -1,0 +1,285 @@
+import React, { useState } from 'react';
+import {
+  ArrowUpCircle,
+  Check,
+  HardHat,
+  Lock,
+  PackageCheck,
+  Sparkles,
+  UserMinus,
+  UserPlus,
+  Wrench,
+  X,
+} from 'lucide-react';
+import { SERVICE_UPGRADES_CATALOG, STAFF_CATALOG } from '../game/catalog';
+import { HudSnapshot, ServiceUpgradeKey, StaffRole } from '../game/types';
+
+interface StaffAndUpgradesPanelProps {
+  hud: HudSnapshot;
+  onClose: () => void;
+  onHireStaff: (role: StaffRole) => void;
+  onFireStaff: (id: string) => void;
+  onUpgradeService: (key: ServiceUpgradeKey) => void;
+}
+
+export const StaffAndUpgradesPanel: React.FC<StaffAndUpgradesPanelProps> = ({
+  hud,
+  onClose,
+  onHireStaff,
+  onFireStaff,
+  onUpgradeService,
+}) => {
+  const [tab, setTab] = useState<'staff' | 'upgrades'>('staff');
+
+  const roles: StaffRole[] = ['janitor', 'mechanic', 'stocker'];
+  const upgradeKeys: ServiceUpgradeKey[] = ['logistics', 'maintenance', 'training'];
+
+  const roleCount = (role: StaffRole) => hud.staff.filter((s) => s.role === role).length;
+
+  return (
+    <aside className="fixed inset-x-2 bottom-[calc(0.5rem+env(safe-area-inset-bottom))] z-30 max-h-[66dvh] sm:inset-x-auto sm:bottom-auto sm:top-[62px] sm:right-2.5 sm:z-20 sm:w-[348px] sm:max-h-[calc(100dvh-182px)] park-panel rounded-2xl p-4 flex flex-col gap-3 pointer-events-auto">
+      <div className="w-10 h-1 rounded-full bg-[#D7CEBC] mx-auto -mb-1 sm:hidden shrink-0" aria-hidden="true" />
+      {/* Header */}
+      <div className="flex items-start justify-between gap-2 shrink-0">
+        <div>
+          <h2 className="font-display font-bold text-lg leading-tight text-[#2B2A27] flex items-center gap-1.5">
+            <HardHat className="w-4.5 h-4.5 text-[#2563EB]" />
+            Equipe e Serviços
+          </h2>
+          <p className="text-xs text-[#6E695E] mt-0.5">
+            {hud.staff.length} {hud.staff.length === 1 ? 'funcionário' : 'funcionários'} · Salários:{' '}
+            <span className="font-mono-num font-bold text-[#B45309]">
+              R$ {hud.dailyStaffWages}/dia
+            </span>
+          </p>
+        </div>
+
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fechar painel de equipe"
+          className="park-btn h-10 w-10 sm:h-8 sm:w-8 rounded-lg hover:bg-[#EFE9DA] inline-flex items-center justify-center text-[#5C574D] cursor-pointer shrink-0"
+        >
+          <X className="w-4 h-4" />
+        </button>
+      </div>
+
+      {/* Clean Segmented Tabs */}
+      <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#EFE9DA] shrink-0">
+        <button
+          type="button"
+          onClick={() => setTab('staff')}
+          className={`park-btn h-10 sm:h-9 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+            tab === 'staff'
+              ? 'bg-[#FFFDF7] text-[#2B2A27] shadow-xs'
+              : 'text-[#5C574D] hover:text-[#2B2A27]'
+          }`}
+        >
+          Funcionários ({hud.staff.length})
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('upgrades')}
+          className={`park-btn h-10 sm:h-9 rounded-lg text-xs font-bold cursor-pointer transition-colors ${
+            tab === 'upgrades'
+              ? 'bg-[#FFFDF7] text-[#2B2A27] shadow-xs'
+              : 'text-[#5C574D] hover:text-[#2B2A27]'
+          }`}
+        >
+          Upgrades de Serviços
+        </button>
+      </div>
+
+      {/* Tab Body */}
+      <div className="overflow-y-auto touch-scroll-y pr-0.5 space-y-2.5 min-h-[120px]">
+        {tab === 'staff' ? (
+          <>
+            {roles.map((role) => {
+              const def = STAFF_CATALOG[role];
+              const count = roleCount(role);
+              const isLocked = hud.parkLevel < def.unlockLevel;
+              const canAfford = !isLocked && hud.money >= def.hireCost;
+              const RoleIcon =
+                role === 'mechanic'
+                  ? Wrench
+                  : role === 'stocker'
+                    ? PackageCheck
+                    : Sparkles;
+
+              return (
+                <div
+                  key={role}
+                  className={`rounded-xl border p-3 flex flex-col gap-2 ${
+                    isLocked
+                      ? 'bg-[#F4F0E6]/80 border-[#E6DFCE]'
+                      : 'bg-[#F8F3E8] border-[#E6DFCE]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-start gap-2">
+                      <span
+                        className={`w-7 h-7 rounded-lg inline-flex items-center justify-center text-white shrink-0 mt-0.5 ${
+                          isLocked ? 'opacity-50' : ''
+                        }`}
+                        style={{ backgroundColor: def.uniformColor }}
+                      >
+                        <RoleIcon className="w-4 h-4" />
+                      </span>
+                      <div>
+                        <div className="text-xs font-bold text-[#2B2A27]">
+                          {def.title}{' '}
+                          <span className="font-mono-num text-[#6E695E] font-semibold">
+                            · {count} {count === 1 ? 'ativo' : 'ativos'}
+                          </span>
+                        </div>
+                        <p className="text-[11px] leading-snug text-[#5C574D] mt-0.5">
+                          {def.description}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-1">
+                    <span className="text-[11px] font-mono-num font-semibold text-[#6E695E]">
+                      Salário: R$ {def.dailyWage}/dia
+                    </span>
+                    {isLocked ? (
+                      <div className="h-8 px-2.5 rounded-lg bg-[#EFE9DA] text-[#8A6D3B] text-[11px] font-bold inline-flex items-center gap-1.5 whitespace-nowrap shrink-0">
+                        <Lock className="w-3 h-3" />
+                        Desbloqueia no Nv. {def.unlockLevel}
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => onHireStaff(role)}
+                        disabled={!canAfford}
+                        className="park-btn h-10 sm:h-8 px-3 rounded-lg bg-[#22A06B] hover:bg-[#1B8759] disabled:opacity-45 text-[#FFFDF7] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                        Contratar (R$ {def.hireCost})
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+
+            {/* Active Staff Roster */}
+            {hud.staff.length > 0 && (
+              <div className="pt-2 border-t border-[#E6DFCE] space-y-1.5">
+                <div className="text-xs font-bold text-[#4A4740]">Equipe contratada</div>
+                {hud.staff.map((member) => {
+                  const def = STAFF_CATALOG[member.role];
+                  return (
+                    <div
+                      key={member.id}
+                      className="rounded-lg bg-[#FFFDF7] border border-[#E6DFCE] px-2.5 py-2 flex items-center justify-between gap-2"
+                    >
+                      <div className="min-w-0">
+                        <div className="text-xs font-bold text-[#2B2A27] truncate">
+                          {member.name}{' '}
+                          <span className="font-normal text-[#6E695E]">· {def.title}</span>
+                        </div>
+                        <div className="text-[11px] text-[#5C574D] truncate">
+                          {member.taskLabel} ({member.tasksCompleted} feitos)
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => onFireStaff(member.id)}
+                        title={`Demitir ${member.name}`}
+                        aria-label={`Demitir ${member.name}`}
+                        className="park-btn h-10 w-10 sm:h-8 sm:w-8 rounded-lg bg-[#FEE2E2] hover:bg-[#FECACA] text-[#B91C1C] inline-flex items-center justify-center cursor-pointer shrink-0"
+                      >
+                        <UserMinus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </>
+        ) : (
+          <>
+            {upgradeKeys.map((key) => {
+              const def = SERVICE_UPGRADES_CATALOG[key];
+              const level = hud.serviceUpgrades[key];
+              const isLocked = hud.parkLevel < def.unlockLevel;
+              const isMax = level >= 3;
+              const nextCost = isMax ? 0 : def.costs[level];
+              const canAfford = !isLocked && !isMax && hud.money >= nextCost;
+
+              return (
+                <div
+                  key={key}
+                  className={`rounded-xl border p-3 flex flex-col gap-2 ${
+                    isLocked
+                      ? 'bg-[#F4F0E6]/80 border-[#E6DFCE]'
+                      : 'bg-[#F8F3E8] border-[#E6DFCE]'
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div>
+                      <div className="text-xs font-bold text-[#2B2A27]">{def.name}</div>
+                      <p className="text-[11px] leading-snug text-[#5C574D] mt-0.5">
+                        {def.description}
+                      </p>
+                    </div>
+                    <span className="font-mono-num text-xs font-bold text-[#2563EB] whitespace-nowrap shrink-0">
+                      Nv. {level}/3
+                    </span>
+                  </div>
+
+                  {/* 3-step level progress indicator */}
+                  <div className="grid grid-cols-3 gap-1">
+                    {[1, 2, 3].map((step) => (
+                      <div
+                        key={step}
+                        className={`h-1.5 rounded-full ${
+                          step <= level ? 'bg-[#2563EB]' : 'bg-[#E2DAC8]'
+                        }`}
+                      />
+                    ))}
+                  </div>
+
+                  {level > 0 && (
+                    <div className="text-[11px] font-semibold text-[#15803D]">
+                      Ativo: {def.levelSummaries[level - 1]}
+                    </div>
+                  )}
+
+                  {isLocked ? (
+                    <div className="h-9 rounded-lg bg-[#EFE9DA] text-[#8A6D3B] text-xs font-bold inline-flex items-center justify-center gap-1.5">
+                      <Lock className="w-3.5 h-3.5" />
+                      Desbloqueia no Nível {def.unlockLevel}
+                    </div>
+                  ) : isMax ? (
+                    <div className="h-8 rounded-lg bg-[#DCFCE7] text-[#15803D] text-xs font-bold inline-flex items-center justify-center gap-1.5">
+                      <Check className="w-3.5 h-3.5" />
+                      Nível Máximo
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => onUpgradeService(key)}
+                      disabled={!canAfford}
+                      className="park-btn w-full h-10 sm:h-9 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-45 text-[#FFFDF7] text-xs font-bold inline-flex items-center justify-between gap-2 cursor-pointer"
+                    >
+                      <span className="inline-flex items-center gap-1.5 truncate">
+                        <ArrowUpCircle className="w-3.5 h-3.5 shrink-0" />
+                        <span className="truncate">
+                          Nv. {level + 1}: {def.levelSummaries[level]}
+                        </span>
+                      </span>
+                      <span className="font-mono-num shrink-0">R$ {nextCost}</span>
+                    </button>
+                  )}
+                </div>
+              );
+            })}
+          </>
+        )}
+      </div>
+    </aside>
+  );
+};

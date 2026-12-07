@@ -1,0 +1,1270 @@
+import {
+  BuildableKind,
+  BuildingDef,
+  BuildingKind,
+  LandPlotDef,
+  ParkEventKind,
+  ParkLevelDef,
+  PathStyle,
+  ServiceUpgradeKey,
+  ServiceUpgrades,
+  StaffRole,
+} from './types';
+
+export const GRID_SIZE = 18;
+export const PLOT_SIZE = 6;
+export const ENTRANCE_POS = { x: 8, y: 17 };
+export const PATH_COST = 15;
+export const STARTING_MONEY = 1350;
+export const SANDBOX_STARTING_MONEY = 50000;
+export const DAY_DURATION_SEC = 180; // Deliberate, relaxed 3-minute days at 1x
+export const SAVE_STORAGE_KEY = 'parque_solar_save_v1';
+export const SAVE_SLOT_COUNT = 3;
+
+export const PATH_STYLES_CATALOG: Record<
+  PathStyle,
+  {
+    id: PathStyle;
+    label: string;
+    top: string;
+    left: string;
+    right: string;
+    detail: string;
+  }
+> = {
+  stone: {
+    id: 'stone',
+    label: 'Pedra',
+    top: '#EAE1CC',
+    left: '#D5C8AD',
+    right: '#C4B596',
+    detail: 'rgba(138, 122, 96, 0.24)',
+  },
+  brick: {
+    id: 'brick',
+    label: 'Tijolo',
+    top: '#D98A6C',
+    left: '#BD6E52',
+    right: '#A55B41',
+    detail: 'rgba(92, 41, 24, 0.26)',
+  },
+  wood: {
+    id: 'wood',
+    label: 'Madeira',
+    top: '#CFA16E',
+    left: '#B28252',
+    right: '#986C40',
+    detail: 'rgba(92, 56, 22, 0.28)',
+  },
+};
+
+export const LAND_PLOTS: LandPlotDef[] = [
+  {
+    id: 'plot_0_0',
+    px: 0,
+    py: 0,
+    x: 0,
+    y: 0,
+    width: 6,
+    height: 6,
+    name: 'Bosque Noroeste',
+    cost: 850,
+    starterUnlocked: false,
+  },
+  {
+    id: 'plot_1_0',
+    px: 1,
+    py: 0,
+    x: 6,
+    y: 0,
+    width: 6,
+    height: 6,
+    name: 'Alameda Norte',
+    cost: 600,
+    starterUnlocked: false,
+  },
+  {
+    id: 'plot_2_0',
+    px: 2,
+    py: 0,
+    x: 12,
+    y: 0,
+    width: 6,
+    height: 6,
+    name: 'Mirante Nordeste',
+    cost: 850,
+    starterUnlocked: false,
+  },
+  {
+    id: 'plot_0_1',
+    px: 0,
+    py: 1,
+    x: 0,
+    y: 6,
+    width: 6,
+    height: 6,
+    name: 'Ala Oeste',
+    cost: 500,
+    starterUnlocked: false,
+  },
+  {
+    id: 'plot_1_1',
+    px: 1,
+    py: 1,
+    x: 6,
+    y: 6,
+    width: 6,
+    height: 6,
+    name: 'Praça Central',
+    cost: 0,
+    starterUnlocked: true,
+  },
+  {
+    id: 'plot_2_1',
+    px: 2,
+    py: 1,
+    x: 12,
+    y: 6,
+    width: 6,
+    height: 6,
+    name: 'Ala Leste',
+    cost: 500,
+    starterUnlocked: false,
+  },
+  {
+    id: 'plot_0_2',
+    px: 0,
+    py: 2,
+    x: 0,
+    y: 12,
+    width: 6,
+    height: 6,
+    name: 'Jardim Sudoeste',
+    cost: 450,
+    starterUnlocked: false,
+  },
+  {
+    id: 'plot_1_2',
+    px: 1,
+    py: 2,
+    x: 6,
+    y: 12,
+    width: 6,
+    height: 6,
+    name: 'Portão Principal',
+    cost: 0,
+    starterUnlocked: true,
+  },
+  {
+    id: 'plot_2_2',
+    px: 2,
+    py: 2,
+    x: 12,
+    y: 12,
+    width: 6,
+    height: 6,
+    name: 'Jardim Sudeste',
+    cost: 450,
+    starterUnlocked: false,
+  },
+];
+
+export function getPlotForTile(gx: number, gy: number): LandPlotDef | null {
+  const px = Math.floor(gx / PLOT_SIZE);
+  const py = Math.floor(gy / PLOT_SIZE);
+  return LAND_PLOTS.find((p) => p.px === px && p.py === py) ?? null;
+}
+
+export const PARK_EVENTS_CATALOG: Record<
+  ParkEventKind,
+  { kind: ParkEventKind; title: string; description: string }
+> = {
+  busy_weekend: {
+    kind: 'busy_weekend',
+    title: 'Fim de Semana Movimentado',
+    description: '+40% de movimento nos portões durante todo o dia!',
+  },
+  quality_inspection: {
+    kind: 'quality_inspection',
+    title: 'Inspeção de Qualidade',
+    description: 'Feche o dia com nota ≥ 75 e até 3 lixos para ganhar +R$ 450 e +50 XP!',
+  },
+  food_festival: {
+    kind: 'food_festival',
+    title: 'Festival Gastronômico',
+    description: 'Visitantes consomem mais nas lojas e aceitam preços 20% mais altos!',
+  },
+  family_day: {
+    kind: 'family_day',
+    title: 'Dia da Família',
+    description: '+15% de felicidade e +25% de XP bônus em todas as atrações!',
+  },
+};
+
+export const PARK_LEVELS: ParkLevelDef[] = [
+  {
+    level: 1,
+    title: 'Parque de Bairro',
+    minXp: 0,
+    rewardMoney: 0,
+    maxVisitorCapBonus: 0,
+    unlocks: [
+      'Carrossel',
+      'Lanchonete, Bebidas, Banheiro e Lixeira',
+      'Flores, Árvore, Banco e Cerca Viva',
+    ],
+  },
+  {
+    level: 2,
+    title: 'Parque Familiar',
+    minXp: 130,
+    rewardMoney: 300,
+    maxVisitorCapBonus: 12,
+    unlocks: [
+      'Xícaras Malucas e Roda-Gigante',
+      'Sorveteria, Poste Clássico e Arco Decorativo',
+      'Funcionários: Zelador e Mecânico',
+    ],
+  },
+  {
+    level: 3,
+    title: 'Parque da Cidade',
+    minXp: 340,
+    rewardMoney: 450,
+    maxVisitorCapBonus: 24,
+    unlocks: [
+      'Bate-Bate',
+      'Loja de Lembranças e Fonte D’Água',
+      'Repositor e Upgrade: Logística e Estoque',
+    ],
+  },
+  {
+    level: 4,
+    title: 'Parque Regional',
+    minXp: 680,
+    rewardMoney: 650,
+    maxVisitorCapBonus: 38,
+    unlocks: [
+      'Barco Viking',
+      'Pizzaria Artesanal',
+      'Upgrade: Manutenção Preventiva',
+    ],
+  },
+  {
+    level: 5,
+    title: 'Parque Temático',
+    minXp: 1180,
+    rewardMoney: 850,
+    maxVisitorCapBonus: 54,
+    unlocks: [
+      'Torre de Queda',
+      'Estátua Solar',
+      'Upgrade: Treinamento da Equipe',
+    ],
+  },
+  {
+    level: 6,
+    title: 'Parque Solar Lendário',
+    minXp: 1850,
+    rewardMoney: 1200,
+    maxVisitorCapBonus: 75,
+    unlocks: ['Montanha-Russa (atração principal do parque)'],
+  },
+];
+
+export const MAX_PARK_LEVEL = PARK_LEVELS[PARK_LEVELS.length - 1].level;
+
+export function getParkLevelDefForXp(xp: number): ParkLevelDef {
+  let current = PARK_LEVELS[0];
+  for (const def of PARK_LEVELS) {
+    if (xp >= def.minXp) {
+      current = def;
+    } else {
+      break;
+    }
+  }
+  return current;
+}
+
+export function getNextParkLevelDef(level: number): ParkLevelDef | null {
+  return PARK_LEVELS.find((d) => d.level === level + 1) ?? null;
+}
+
+export const BUILDING_CATALOG: Record<BuildableKind, BuildingDef> = {
+  // === ATRAÇÕES (RIDES) ===
+  carousel: {
+    kind: 'carousel',
+    name: 'Carrossel',
+    shortName: 'Carrossel',
+    category: 'ride',
+    unlockLevel: 1,
+    cost: 420,
+    width: 2,
+    height: 2,
+    defaultPrice: 12,
+    minPrice: 0,
+    maxPrice: 50,
+    fairPrice: 14,
+    upkeepPerDay: 24,
+    capacity: 6,
+    maxQueue: 12,
+    cycleDuration: 8,
+    excitement: 60,
+    baseQuality: 76,
+    wearPerCycle: 5.5,
+    repairCost: 85,
+    maxStock: 0,
+    restockCost: 0,
+    restores: { fun: 40 },
+    hotkey: '2',
+    description: 'Clássico familiar confiável que agrada todos os visitantes.',
+    accentColor: '#E54D3C',
+  },
+  teacups: {
+    kind: 'teacups',
+    name: 'Xícaras Malucas',
+    shortName: 'Xícaras',
+    category: 'ride',
+    unlockLevel: 2,
+    cost: 540,
+    width: 2,
+    height: 2,
+    defaultPrice: 14,
+    minPrice: 0,
+    maxPrice: 55,
+    fairPrice: 16,
+    upkeepPerDay: 30,
+    capacity: 8,
+    maxQueue: 14,
+    cycleDuration: 7.5,
+    excitement: 68,
+    baseQuality: 80,
+    wearPerCycle: 6.2,
+    repairCost: 110,
+    maxStock: 0,
+    restockCost: 0,
+    restores: { fun: 48 },
+    hotkey: '3',
+    description: 'Xícaras coloridas giratórias que encantam famílias e jovens.',
+    accentColor: '#EC4899',
+  },
+  ferris_wheel: {
+    kind: 'ferris_wheel',
+    name: 'Roda-Gigante',
+    shortName: 'Roda-Gigante',
+    category: 'ride',
+    unlockLevel: 2,
+    cost: 700,
+    width: 2,
+    height: 2,
+    defaultPrice: 16,
+    minPrice: 0,
+    maxPrice: 60,
+    fairPrice: 19,
+    upkeepPerDay: 36,
+    capacity: 8,
+    maxQueue: 14,
+    cycleDuration: 9.5,
+    excitement: 74,
+    baseQuality: 82,
+    wearPerCycle: 6.4,
+    repairCost: 135,
+    maxStock: 0,
+    restockCost: 0,
+    restores: { fun: 54 },
+    hotkey: '4',
+    description: 'Vista panorâmica do parque com alta capacidade e passeio relaxante.',
+    accentColor: '#2E86DE',
+  },
+  bumper_cars: {
+    kind: 'bumper_cars',
+    name: 'Bate-Bate',
+    shortName: 'Bate-Bate',
+    category: 'ride',
+    unlockLevel: 3,
+    cost: 840,
+    width: 2,
+    height: 2,
+    defaultPrice: 18,
+    minPrice: 0,
+    maxPrice: 65,
+    fairPrice: 21,
+    upkeepPerDay: 44,
+    capacity: 10,
+    maxQueue: 16,
+    cycleDuration: 8.5,
+    excitement: 80,
+    baseQuality: 85,
+    wearPerCycle: 7.4,
+    repairCost: 160,
+    maxStock: 0,
+    restockCost: 0,
+    restores: { fun: 60 },
+    hotkey: '5',
+    description: 'Pista elétrica de carrinhos que gera risadas e movimenta grandes filas.',
+    accentColor: '#9333EA',
+  },
+  viking_ship: {
+    kind: 'viking_ship',
+    name: 'Barco Viking',
+    shortName: 'Barco Viking',
+    category: 'ride',
+    unlockLevel: 4,
+    cost: 980,
+    width: 2,
+    height: 2,
+    defaultPrice: 21,
+    minPrice: 0,
+    maxPrice: 70,
+    fairPrice: 24,
+    upkeepPerDay: 52,
+    capacity: 8,
+    maxQueue: 16,
+    cycleDuration: 8.5,
+    excitement: 86,
+    baseQuality: 88,
+    wearPerCycle: 8.2,
+    repairCost: 185,
+    maxStock: 0,
+    restockCost: 0,
+    restores: { fun: 66 },
+    hotkey: '6',
+    description: 'Balanço radical em pêndulo que empolga os visitantes.',
+    accentColor: '#8B5A2B',
+  },
+  drop_tower: {
+    kind: 'drop_tower',
+    name: 'Torre de Queda',
+    shortName: 'Torre Queda',
+    category: 'ride',
+    unlockLevel: 5,
+    cost: 1240,
+    width: 2,
+    height: 2,
+    defaultPrice: 25,
+    minPrice: 0,
+    maxPrice: 80,
+    fairPrice: 28,
+    upkeepPerDay: 64,
+    capacity: 10,
+    maxQueue: 18,
+    cycleDuration: 8.5,
+    excitement: 92,
+    baseQuality: 92,
+    wearPerCycle: 9.0,
+    repairCost: 225,
+    maxStock: 0,
+    restockCost: 0,
+    restores: { fun: 72 },
+    hotkey: '7',
+    description: 'Queda livre de tirar o fôlego que atrai fãs de adrenalina.',
+    accentColor: '#0EA5E9',
+  },
+  roller_coaster: {
+    kind: 'roller_coaster',
+    name: 'Montanha-Russa',
+    shortName: 'Mont. Russa',
+    category: 'ride',
+    unlockLevel: 6,
+    cost: 1650,
+    width: 3,
+    height: 3,
+    defaultPrice: 30,
+    minPrice: 0,
+    maxPrice: 95,
+    fairPrice: 34,
+    upkeepPerDay: 82,
+    capacity: 12,
+    maxQueue: 20,
+    cycleDuration: 9,
+    excitement: 98,
+    baseQuality: 96,
+    wearPerCycle: 9.8,
+    repairCost: 270,
+    maxStock: 0,
+    restockCost: 0,
+    restores: { fun: 82 },
+    hotkey: '8',
+    description: 'A grande estrela do parque! Atrai multidões e gera o maior lucro.',
+    accentColor: '#F29F05',
+  },
+
+  // === SERVIÇOS E LOJAS (SERVICES & SHOPS) ===
+  food_stall: {
+    kind: 'food_stall',
+    name: 'Lanchonete',
+    shortName: 'Lanche',
+    category: 'shop',
+    unlockLevel: 1,
+    cost: 220,
+    width: 1,
+    height: 1,
+    defaultPrice: 10,
+    minPrice: 0,
+    maxPrice: 36,
+    fairPrice: 12,
+    upkeepPerDay: 14,
+    capacity: 4,
+    maxQueue: 0,
+    cycleDuration: 2.0,
+    excitement: 0,
+    baseQuality: 80,
+    wearPerCycle: 0,
+    repairCost: 0,
+    maxStock: 26,
+    restockCost: 60,
+    restores: { hunger: 70, thirst: -8, happiness: 7 },
+    hotkey: '2',
+    description: 'Mata a fome dos visitantes. Requer reabastecimento de estoque.',
+    accentColor: '#D9483B',
+  },
+  drink_stall: {
+    kind: 'drink_stall',
+    name: 'Quiosque de Bebidas',
+    shortName: 'Bebidas',
+    category: 'shop',
+    unlockLevel: 1,
+    cost: 190,
+    width: 1,
+    height: 1,
+    defaultPrice: 8,
+    minPrice: 0,
+    maxPrice: 32,
+    fairPrice: 10,
+    upkeepPerDay: 12,
+    capacity: 4,
+    maxQueue: 0,
+    cycleDuration: 1.7,
+    excitement: 0,
+    baseQuality: 80,
+    wearPerCycle: 0,
+    repairCost: 0,
+    maxStock: 26,
+    restockCost: 48,
+    restores: { thirst: 78, bladder: -16, happiness: 6 },
+    hotkey: '3',
+    description: 'Sucos e refrigerantes gelados. Reabasteça quando o estoque acabar.',
+    accentColor: '#1BA6B8',
+  },
+  restroom: {
+    kind: 'restroom',
+    name: 'Banheiros',
+    shortName: 'Banheiro',
+    category: 'utility',
+    unlockLevel: 1,
+    cost: 180,
+    width: 1,
+    height: 1,
+    defaultPrice: 2,
+    minPrice: 0,
+    maxPrice: 15,
+    fairPrice: 3,
+    upkeepPerDay: 10,
+    capacity: 5,
+    maxQueue: 0,
+    cycleDuration: 2.3,
+    excitement: 0,
+    baseQuality: 80,
+    wearPerCycle: 0,
+    repairCost: 0,
+    maxStock: 0,
+    restockCost: 0,
+    restores: { bladder: 94, happiness: 9 },
+    hotkey: '4',
+    description: 'Essencial para manter os visitantes confortáveis no parque.',
+    accentColor: '#2A9D8F',
+  },
+  trash_bin: {
+    kind: 'trash_bin',
+    name: 'Lixeira',
+    shortName: 'Lixeira',
+    category: 'utility',
+    unlockLevel: 1,
+    cost: 45,
+    width: 1,
+    height: 1,
+    defaultPrice: 0,
+    minPrice: 0,
+    maxPrice: 0,
+    fairPrice: 0,
+    upkeepPerDay: 2,
+    capacity: 0,
+    maxQueue: 0,
+    cycleDuration: 0,
+    excitement: 0,
+    baseQuality: 100,
+    wearPerCycle: 0,
+    repairCost: 0,
+    maxStock: 0,
+    restockCost: 0,
+    coverageRadius: 3.5,
+    restores: {},
+    hotkey: '5',
+    description: 'Evita que visitantes joguem lixo nos caminhos próximos (alcance de 3 blocos).',
+    accentColor: '#3B82F6',
+  },
+  ice_cream_stall: {
+    kind: 'ice_cream_stall',
+    name: 'Sorveteria',
+    shortName: 'Sorvete',
+    category: 'shop',
+    unlockLevel: 2,
+    cost: 280,
+    width: 1,
+    height: 1,
+    defaultPrice: 11,
+    minPrice: 0,
+    maxPrice: 38,
+    fairPrice: 13,
+    upkeepPerDay: 16,
+    capacity: 4,
+    maxQueue: 0,
+    cycleDuration: 1.8,
+    excitement: 0,
+    baseQuality: 86,
+    wearPerCycle: 0,
+    repairCost: 0,
+    maxStock: 28,
+    restockCost: 62,
+    restores: { hunger: 36, thirst: 48, happiness: 12 },
+    hotkey: '6',
+    description: 'Alivia fome e sede ao mesmo tempo e deixa os visitantes mais felizes.',
+    accentColor: '#F472B6',
+  },
+  souvenir_shop: {
+    kind: 'souvenir_shop',
+    name: 'Loja de Lembranças',
+    shortName: 'Lembranças',
+    category: 'shop',
+    unlockLevel: 3,
+    cost: 360,
+    width: 1,
+    height: 1,
+    defaultPrice: 18,
+    minPrice: 0,
+    maxPrice: 55,
+    fairPrice: 22,
+    upkeepPerDay: 18,
+    capacity: 4,
+    maxQueue: 0,
+    cycleDuration: 2.1,
+    excitement: 0,
+    baseQuality: 90,
+    wearPerCycle: 0,
+    repairCost: 0,
+    maxStock: 24,
+    restockCost: 85,
+    restores: { fun: 16, happiness: 14 },
+    hotkey: '7',
+    description: 'Vende balões e lembranças do parque com excelente margem de lucro.',
+    accentColor: '#F59E0B',
+  },
+  pizzeria: {
+    kind: 'pizzeria',
+    name: 'Pizzaria Artesanal',
+    shortName: 'Pizzaria',
+    category: 'shop',
+    unlockLevel: 4,
+    cost: 420,
+    width: 1,
+    height: 1,
+    defaultPrice: 16,
+    minPrice: 0,
+    maxPrice: 48,
+    fairPrice: 19,
+    upkeepPerDay: 22,
+    capacity: 5,
+    maxQueue: 0,
+    cycleDuration: 2.2,
+    excitement: 0,
+    baseQuality: 92,
+    wearPerCycle: 0,
+    repairCost: 0,
+    maxStock: 34,
+    restockCost: 82,
+    restores: { hunger: 92, thirst: -6, happiness: 13 },
+    hotkey: '8',
+    description: 'Refeição completa com grande estoque e alto faturamento.',
+    accentColor: '#EA580C',
+  },
+
+  // === PAISAGENS E DECORAÇÃO (SCENERY) ===
+  flower_bed: {
+    kind: 'flower_bed',
+    name: 'Canteiro de Flores',
+    shortName: 'Flores',
+    category: 'scenery',
+    unlockLevel: 1,
+    cost: 35,
+    width: 1,
+    height: 1,
+    defaultPrice: 0,
+    minPrice: 0,
+    maxPrice: 0,
+    fairPrice: 0,
+    upkeepPerDay: 1,
+    capacity: 0,
+    maxQueue: 0,
+    cycleDuration: 0,
+    excitement: 0,
+    baseQuality: 100,
+    wearPerCycle: 0,
+    repairCost: 0,
+    maxStock: 0,
+    restockCost: 0,
+    coverageRadius: 2.5,
+    beautyValue: 8,
+    restores: {},
+    hotkey: '2',
+    description: 'Embeleza os caminhos próximos e melhora o humor dos visitantes.',
+    accentColor: '#EC4899',
+  },
+  park_tree: {
+    kind: 'park_tree',
+    name: 'Árvore Ornamental',
+    shortName: 'Árvore',
+    category: 'scenery',
+    unlockLevel: 1,
+    cost: 50,
+    width: 1,
+    height: 1,
+    defaultPrice: 0,
+    minPrice: 0,
+    maxPrice: 0,
+    fairPrice: 0,
+    upkeepPerDay: 1,
+    capacity: 0,
+    maxQueue: 0,
+    cycleDuration: 0,
+    excitement: 0,
+    baseQuality: 100,
+    wearPerCycle: 0,
+    repairCost: 0,
+    maxStock: 0,
+    restockCost: 0,
+    coverageRadius: 2.8,
+    beautyValue: 10,
+    restores: {},
+    hotkey: '3',
+    description: 'Ipê florido que traz sombra, cor e aumenta a nota de paisagismo.',
+    accentColor: '#22C55E',
+  },
+  bench: {
+    kind: 'bench',
+    name: 'Banco de Descanso',
+    shortName: 'Banco',
+    category: 'scenery',
+    unlockLevel: 1,
+    cost: 40,
+    width: 1,
+    height: 1,
+    defaultPrice: 0,
+    minPrice: 0,
+    maxPrice: 0,
+    fairPrice: 0,
+    upkeepPerDay: 1,
+    capacity: 0,
+    maxQueue: 0,
+    cycleDuration: 0,
+    excitement: 0,
+    baseQuality: 100,
+    wearPerCycle: 0,
+    repairCost: 0,
+    maxStock: 0,
+    restockCost: 0,
+    coverageRadius: 2.5,
+    beautyValue: 7,
+    restores: {},
+    hotkey: '4',
+    description: 'Permite que visitantes cansem menos e recuperem humor ao passar perto.',
+    accentColor: '#A16207',
+  },
+  hedge_fence: {
+    kind: 'hedge_fence',
+    name: 'Cerca Viva',
+    shortName: 'Cerca',
+    category: 'scenery',
+    unlockLevel: 1,
+    cost: 25,
+    width: 1,
+    height: 1,
+    defaultPrice: 0,
+    minPrice: 0,
+    maxPrice: 0,
+    fairPrice: 0,
+    upkeepPerDay: 0,
+    capacity: 0,
+    maxQueue: 0,
+    cycleDuration: 0,
+    excitement: 0,
+    baseQuality: 100,
+    wearPerCycle: 0,
+    repairCost: 0,
+    maxStock: 0,
+    restockCost: 0,
+    coverageRadius: 2.0,
+    beautyValue: 5,
+    restores: {},
+    hotkey: '5',
+    description: 'Cerca verde aparada para emoldurar caminhos, jardins e praças (tecla R gira).',
+    accentColor: '#16A34A',
+  },
+  lamp_post: {
+    kind: 'lamp_post',
+    name: 'Poste Clássico',
+    shortName: 'Poste',
+    category: 'scenery',
+    unlockLevel: 2,
+    cost: 70,
+    width: 1,
+    height: 1,
+    defaultPrice: 0,
+    minPrice: 0,
+    maxPrice: 0,
+    fairPrice: 0,
+    upkeepPerDay: 2,
+    capacity: 0,
+    maxQueue: 0,
+    cycleDuration: 0,
+    excitement: 0,
+    baseQuality: 100,
+    wearPerCycle: 0,
+    repairCost: 0,
+    maxStock: 0,
+    restockCost: 0,
+    coverageRadius: 3.2,
+    beautyValue: 13,
+    restores: {},
+    hotkey: '6',
+    description: 'Acende ao entardecer e ilumina os caminhos à noite, deixando o parque encantador.',
+    accentColor: '#F59E0B',
+  },
+  park_arch: {
+    kind: 'park_arch',
+    name: 'Arco Decorativo',
+    shortName: 'Arco',
+    category: 'scenery',
+    unlockLevel: 2,
+    cost: 95,
+    width: 1,
+    height: 1,
+    defaultPrice: 0,
+    minPrice: 0,
+    maxPrice: 0,
+    fairPrice: 0,
+    upkeepPerDay: 2,
+    capacity: 0,
+    maxQueue: 0,
+    cycleDuration: 0,
+    excitement: 0,
+    baseQuality: 100,
+    wearPerCycle: 0,
+    repairCost: 0,
+    maxStock: 0,
+    restockCost: 0,
+    coverageRadius: 3.4,
+    beautyValue: 16,
+    restores: {},
+    hotkey: '7',
+    description: 'Arco festivo com bandeirinhas iluminadas para destacar áreas do parque.',
+    accentColor: '#E54D3C',
+  },
+  fountain: {
+    kind: 'fountain',
+    name: 'Fonte D’Água',
+    shortName: 'Fonte',
+    category: 'scenery',
+    unlockLevel: 3,
+    cost: 180,
+    width: 1,
+    height: 1,
+    defaultPrice: 0,
+    minPrice: 0,
+    maxPrice: 0,
+    fairPrice: 0,
+    upkeepPerDay: 4,
+    capacity: 0,
+    maxQueue: 0,
+    cycleDuration: 0,
+    excitement: 0,
+    baseQuality: 100,
+    wearPerCycle: 0,
+    repairCost: 0,
+    maxStock: 0,
+    restockCost: 0,
+    coverageRadius: 3.8,
+    beautyValue: 24,
+    restores: {},
+    hotkey: '8',
+    description: 'Fonte ornamental animada que encanta visitantes em um amplo raio.',
+    accentColor: '#0EA5E9',
+  },
+  statue: {
+    kind: 'statue',
+    name: 'Estátua Solar',
+    shortName: 'Estátua',
+    category: 'scenery',
+    unlockLevel: 5,
+    cost: 340,
+    width: 1,
+    height: 1,
+    defaultPrice: 0,
+    minPrice: 0,
+    maxPrice: 0,
+    fairPrice: 0,
+    upkeepPerDay: 5,
+    capacity: 0,
+    maxQueue: 0,
+    cycleDuration: 0,
+    excitement: 0,
+    baseQuality: 100,
+    wearPerCycle: 0,
+    repairCost: 0,
+    maxStock: 0,
+    restockCost: 0,
+    coverageRadius: 4.5,
+    beautyValue: 38,
+    restores: {},
+    hotkey: '9',
+    description: 'Monumento dourado de prestígio que eleva o visual de todo o parque.',
+    accentColor: '#D97706',
+  },
+};
+
+export interface StaffRoleDef {
+  role: StaffRole;
+  title: string;
+  unlockLevel: number;
+  hireCost: number;
+  dailyWage: number;
+  baseSpeed: number;
+  uniformColor: string;
+  hatColor: string;
+  description: string;
+}
+
+export const STAFF_CATALOG: Record<StaffRole, StaffRoleDef> = {
+  janitor: {
+    role: 'janitor',
+    title: 'Zelador',
+    unlockLevel: 2,
+    hireCost: 130,
+    dailyWage: 35,
+    baseSpeed: 2.0,
+    uniformColor: '#0D9488',
+    hatColor: '#14B8A6',
+    description: 'Patrulha os caminhos e limpa todo o lixo do chão automaticamente.',
+  },
+  mechanic: {
+    role: 'mechanic',
+    title: 'Mecânico',
+    unlockLevel: 2,
+    hireCost: 190,
+    dailyWage: 55,
+    baseSpeed: 2.15,
+    uniformColor: '#2563EB',
+    hatColor: '#FACC15',
+    description: 'Faz manutenção preventiva e conserta atrações quebradas automaticamente.',
+  },
+  stocker: {
+    role: 'stocker',
+    title: 'Repositor',
+    unlockLevel: 3,
+    hireCost: 150,
+    dailyWage: 42,
+    baseSpeed: 2.1,
+    uniformColor: '#EA580C',
+    hatColor: '#FDBA74',
+    description: 'Reabastece lojas automaticamente quando o estoque fica baixo.',
+  },
+};
+
+export interface ServiceUpgradeDef {
+  key: ServiceUpgradeKey;
+  name: string;
+  unlockLevel: number;
+  description: string;
+  costs: [number, number, number];
+  levelSummaries: [string, string, string];
+}
+
+export const SERVICE_UPGRADES_CATALOG: Record<ServiceUpgradeKey, ServiceUpgradeDef> = {
+  logistics: {
+    key: 'logistics',
+    name: 'Logística e Estoque',
+    unlockLevel: 3,
+    description: 'Aumenta a capacidade de estoque de todas as lojas e reduz o custo de reposição.',
+    costs: [320, 680, 1200],
+    levelSummaries: [
+      '+15 estoque · -20% custo de reposição',
+      '+35 estoque · -35% custo de reposição',
+      '+60 estoque · -50% custo de reposição',
+    ],
+  },
+  maintenance: {
+    key: 'maintenance',
+    name: 'Manutenção Preventiva',
+    unlockLevel: 4,
+    description: 'Reduz o desgaste de todas as atrações e deixa os consertos mais baratos e rápidos.',
+    costs: [400, 820, 1400],
+    levelSummaries: [
+      '-25% desgaste · -15% custo de reparo',
+      '-45% desgaste · -30% custo de reparo',
+      '-65% desgaste · -45% custo de reparo',
+    ],
+  },
+  training: {
+    key: 'training',
+    name: 'Treinamento da Equipe',
+    unlockLevel: 5,
+    description: 'Aumenta a velocidade de deslocamento e o ritmo de trabalho dos funcionários.',
+    costs: [380, 760, 1300],
+    levelSummaries: [
+      '+25% velocidade · trabalho mais ágil',
+      '+50% velocidade · trabalho rápido',
+      '+80% velocidade · equipe de elite',
+    ],
+  },
+};
+
+export const ENTRANCE_PRICE_MIN = 0;
+export const ENTRANCE_PRICE_MAX = 65;
+export const ENTRANCE_DEFAULT_PRICE = 10;
+
+export const ALL_RIDE_KINDS: BuildableKind[] = [
+  'carousel',
+  'teacups',
+  'ferris_wheel',
+  'bumper_cars',
+  'viking_ship',
+  'drop_tower',
+  'roller_coaster',
+];
+
+export const ALL_SERVICE_KINDS: BuildableKind[] = [
+  'food_stall',
+  'drink_stall',
+  'restroom',
+  'trash_bin',
+  'ice_cream_stall',
+  'souvenir_shop',
+  'pizzeria',
+];
+
+export const ALL_SCENERY_KINDS: BuildableKind[] = [
+  'flower_bed',
+  'park_tree',
+  'bench',
+  'hedge_fence',
+  'lamp_post',
+  'park_arch',
+  'fountain',
+  'statue',
+];
+
+export const ALL_FOOD_KINDS: BuildableKind[] = ['pizzeria', 'food_stall', 'ice_cream_stall'];
+export const ALL_DRINK_KINDS: BuildableKind[] = ['drink_stall', 'ice_cream_stall'];
+
+export function isRideKind(kind: BuildingKind): boolean {
+  return kind !== 'entrance' && BUILDING_CATALOG[kind].category === 'ride';
+}
+
+export function isShopKind(kind: BuildingKind): boolean {
+  return kind !== 'entrance' && BUILDING_CATALOG[kind].category === 'shop';
+}
+
+export function isSceneryKind(kind: BuildingKind): boolean {
+  return kind !== 'entrance' && BUILDING_CATALOG[kind].category === 'scenery';
+}
+
+export function getBuildingName(kind: BuildingKind): string {
+  if (kind === 'entrance') return 'Entrada do Parque';
+  return BUILDING_CATALOG[kind].name;
+}
+
+export function getBuildingUpgradeCost(
+  kind: BuildableKind,
+  currentLevel: 1 | 2 | 3
+): number | null {
+  if (currentLevel >= 3) return null;
+  if (!isRideKind(kind) && !isShopKind(kind)) return null;
+  const def = BUILDING_CATALOG[kind];
+  const mult = currentLevel === 1 ? 0.65 : 1.1;
+  return Math.round((def.cost * mult) / 10) * 10;
+}
+
+export function getEffectiveCapacity(kind: BuildableKind, level: 1 | 2 | 3): number {
+  const def = BUILDING_CATALOG[kind];
+  if (isRideKind(kind)) {
+    return def.capacity + (level - 1) * 2;
+  }
+  if (isShopKind(kind)) {
+    return def.capacity + (level - 1);
+  }
+  return def.capacity;
+}
+
+export function getEffectiveMaxStock(
+  kind: BuildableKind,
+  level: 1 | 2 | 3,
+  upgrades: ServiceUpgrades
+): number {
+  const def = BUILDING_CATALOG[kind];
+  if (!isShopKind(kind)) return 0;
+  const levelBonus = level === 1 ? 0 : level === 2 ? 20 : 50;
+  const logisticsBonus =
+    upgrades.logistics === 0 ? 0 : upgrades.logistics === 1 ? 15 : upgrades.logistics === 2 ? 35 : 60;
+  return def.maxStock + levelBonus + logisticsBonus;
+}
+
+export function getEffectiveFairPrice(kind: BuildableKind, level: 1 | 2 | 3): number {
+  const def = BUILDING_CATALOG[kind];
+  if (isRideKind(kind)) {
+    return def.fairPrice + (level - 1) * 3;
+  }
+  if (isShopKind(kind)) {
+    return def.fairPrice + (level - 1) * 2;
+  }
+  return def.fairPrice;
+}
+
+export function getEffectiveBaseQuality(kind: BuildableKind, level: 1 | 2 | 3): number {
+  const def = BUILDING_CATALOG[kind];
+  return Math.min(100, def.baseQuality + (level - 1) * 6);
+}
+
+export function getEffectiveWearPerCycle(
+  kind: BuildableKind,
+  level: 1 | 2 | 3,
+  upgrades: ServiceUpgrades
+): number {
+  const def = BUILDING_CATALOG[kind];
+  if (!isRideKind(kind)) return 0;
+  const levelMult = level === 1 ? 1 : level === 2 ? 0.72 : 0.48;
+  const maintMult =
+    upgrades.maintenance === 0
+      ? 1
+      : upgrades.maintenance === 1
+        ? 0.75
+        : upgrades.maintenance === 2
+          ? 0.55
+          : 0.35;
+  return def.wearPerCycle * levelMult * maintMult;
+}
+
+export function getRepairCostForCondition(
+  kind: BuildableKind,
+  condition: number,
+  upgrades?: ServiceUpgrades,
+  isMechanic = false
+): number {
+  const def = BUILDING_CATALOG[kind];
+  if (def.repairCost <= 0) return 0;
+  const missingFraction = Math.max(0.18, (100 - condition) / 100);
+  const maintDiscount =
+    !upgrades || upgrades.maintenance === 0
+      ? 1
+      : upgrades.maintenance === 1
+        ? 0.85
+        : upgrades.maintenance === 2
+          ? 0.7
+          : 0.55;
+  const staffDiscount = isMechanic ? 0.65 : 1;
+  return Math.max(12, Math.round(def.repairCost * missingFraction * maintDiscount * staffDiscount));
+}
+
+export function getRestockCostForStock(
+  kind: BuildableKind,
+  stock: number,
+  maxStock: number,
+  upgrades?: ServiceUpgrades
+): number {
+  const def = BUILDING_CATALOG[kind];
+  if (def.restockCost <= 0 || maxStock <= 0) return 0;
+  const missingFraction = Math.max(0.15, (maxStock - stock) / maxStock);
+  const logDiscount =
+    !upgrades || upgrades.logistics === 0
+      ? 1
+      : upgrades.logistics === 1
+        ? 0.8
+        : upgrades.logistics === 2
+          ? 0.65
+          : 0.5;
+  return Math.max(10, Math.round(def.restockCost * missingFraction * logDiscount));
+}
+
+export function getPriceFairnessLabel(
+  price: number,
+  fairPrice: number
+): { label: string; tone: 'good' | 'fair' | 'high' } {
+  if (price <= Math.max(0, fairPrice * 0.7)) {
+    return { label: 'Barato', tone: 'good' };
+  }
+  if (price <= fairPrice * 1.15) {
+    return { label: 'Justo', tone: 'fair' };
+  }
+  return { label: 'Caro', tone: 'high' };
+}
+
+export const STAFF_NAMES = [
+  'Carlos',
+  'Fernanda',
+  'Roberto',
+  'Patrícia',
+  'Marcos',
+  'Juliana',
+  'André',
+  'Renata',
+  'Paulo',
+  'Tatiana',
+  'Eduardo',
+  'Aline',
+];
+
+export const VISITOR_FIRST_NAMES = [
+  'Ana',
+  'Lucas',
+  'Beatriz',
+  'Pedro',
+  'Sofia',
+  'Mateus',
+  'Laura',
+  'Gabriel',
+  'Júlia',
+  'Rafael',
+  'Mariana',
+  'Thiago',
+  'Camila',
+  'Bruno',
+  'Clara',
+  'Diego',
+  'Helena',
+  'Felipe',
+  'Isabela',
+  'Caio',
+  'Lívia',
+  'Arthur',
+  'Manuela',
+  'Enzo',
+  'Valentina',
+  'Gustavo',
+  'Larissa',
+  'Vinícius',
+];
+
+export const SHIRT_PALETTE = [
+  '#E54D3C',
+  '#2E86DE',
+  '#F2A922',
+  '#22A06B',
+  '#8B5CF6',
+  '#EC4899',
+  '#0EA5E9',
+  '#F97316',
+];
+
+export const PANTS_PALETTE = ['#334155', '#3B5998', '#4B5563', '#5C4D3C', '#2D3A4B'];
+
+export const SKIN_PALETTE = ['#F4C7A1', '#E2A87E', '#C68658', '#8D5524', '#F7D7BE'];
+
+export const HAIR_PALETTE = ['#2B2118', '#5C3A21', '#B88435', '#1F2937', '#8C3B2B'];

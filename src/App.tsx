@@ -1,0 +1,1346 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Award,
+  Crosshair,
+  Minus,
+  Plus,
+  RotateCcw,
+  RotateCw,
+  Sparkles,
+  X,
+} from 'lucide-react';
+import { BuildToolbar } from './components/BuildToolbar';
+import { FinancePanel } from './components/FinancePanel';
+import { InspectorPanel } from './components/InspectorPanel';
+import { MissionsPanel } from './components/MissionsPanel';
+import { PauseModal } from './components/PauseModal';
+import { ProgressionPanel } from './components/ProgressionPanel';
+import { ReviewsPanel } from './components/ReviewsPanel';
+import { StaffAndUpgradesPanel } from './components/StaffAndUpgradesPanel';
+import { TitleScreen } from './components/TitleScreen';
+import { TopHud } from './components/TopHud';
+import { sound } from './game/audio';
+import {
+  ALL_RIDE_KINDS,
+  ALL_SCENERY_KINDS,
+  ALL_SERVICE_KINDS,
+  BUILDING_CATALOG,
+  getBuildingName,
+  getPlotForTile,
+  STAFF_CATALOG,
+} from './game/catalog';
+import { gridToWorld, screenToGrid, setViewRotation } from './game/iso';
+import { isInBounds, tileKey } from './game/pathfinding';
+import { renderPark } from './game/renderer';
+import { ParkSimulation } from './game/simulation';
+import { deleteSlotData, listSaveSlots } from './game/storage';
+import {
+  BuildableKind,
+  BuildingRotation,
+  CameraRotation,
+  CameraState,
+  GameMode,
+  GameScreen,
+  GameSpeed,
+  GridPoint,
+  HudSnapshot,
+  PathStyle,
+  SaveSlotSummary,
+  ServiceUpgradeKey,
+  StaffRole,
+  ToolbarCategory,
+  ToolId,
+} from './game/types';
+
+type RightDrawerKind = 'none' | 'reviews' | 'staff' | 'levels' | 'finance' | 'missions';
+
+function createDefaultCamera(rotation: CameraRotation = 0): CameraState {
+  const focus = gridToWorld(9, 10.5, 0, rotation);
+  return {
+    x: focus.x,
+    y: focus.y,
+    zoom: 1.05,
+    rotation,
+  };
+}
+
+export default function App() {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const simRef = useRef<ParkSimulation | null>(null);
+  if (!simRef.current) {
+    simRef.current = new ParkSimulation();
+  }
+
+  const cameraRef = useRef<CameraState>(createDefaultCamera(0));
+  const screenRef = useRef<GameScreen>('TITLE_MENU');
+  const toolRef = useRef<ToolId>('select');
+  const categoryRef = useRef<ToolbarCategory>('ride');
+  const movingBuildingIdRef = useRef<string | null>(null);
+  const placementRotationRef = useRef<BuildingRotation>(0);
+  const pathStyleRef = useRef<PathStyle>('stone');
+  const hoverTileRef = useRef<GridPoint | null>(null);
+  const heldKeysRef = useRef<Set<string>>(new Set());
+
+  const pointerRef = useRef<{
+    isDown: boolean;
+    button: number;
+    startX: number;
+    startY: number;
+    lastX: number;
+    lastY: number;
+    dragged: boolean;
+    mode: 'none' | 'pan' | 'paint';
+    lastPaintedKey: string;
+  }>({
+    isDown: false,
+    button: 0,
+    startX: 0,
+    startY: 0,
+    lastX: 0,
+    lastY: 0,
+    dragged: false,
+    mode: 'none',
+    lastPaintedKey: '',
+  });
+
+  const [screen, setScreen] = useState<GameScreen>('TITLE_MENU');
+  const [activeTool, setActiveTool] = useState<ToolId>('select');
+  const [activeCategory, setActiveCategory] = useState<ToolbarCategory>('ride');
+  const [movingBuildingId, setMovingBuildingId] = useState<string | null>(null);
+  const [placementRotation, setPlacementRotation] = useState<BuildingRotation>(0);
+  const [pathStyle, setPathStyle] = useState<PathStyle>('stone');
+  const [rightDrawer, setRightDrawer] = useState<RightDrawerKind>('none');
+  const [muted, setMuted] = useState<boolean>(false);
+  const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+  const [saveSlots, setSaveSlots] = useState<SaveSlotSummary[]>(() => listSaveSlots());
+  const [hud, setHud] = useState<HudSnapshot>(() => simRef.current!.getHudSnapshot());
+
+  const saveToastTimerRef = useRef<number | null>(null);
+
+  const syncHud = useCallback(() => {
+    if (simRef.current) {
+      setHud(simRef.current.getHudSnapshot());
+    }
+  }, []);
+
+  const refreshSlots = useCallback(() => {
+    setSaveSlots(listSaveSlots());
+  }, []);
+
+  const flashSaveFeedback = useCallback((msg: string) => {
+    setSaveFeedback(msg);
+    if (saveToastTimerRef.current) {
+      window.clearTimeout(saveToastTimerRef.current);
+    }
+    saveToastTimerRef.current = window.setTimeout(() => {
+      setSaveFeedback(null);
+    }, 2200);
+  }, []);
+
+  const setTool = useCallback(
+    (tool: ToolId) => {
+      movingBuildingIdRef.current = null;
+      setMovingBuildingId(null);
+      toolRef.current = tool;
+      setActiveTool(tool);
+      if (tool !== 'select' && simRef.current) {
+        simRef.current.selection = null;
+        syncHud();
+      }
+      sound.playClick();
+    },
+    [syncHud]
+  );
+
+  const handleSelectCategory = useCallback((cat: ToolbarCategory) => {
+    categoryRef.current = cat;
+    setActiveCategory(cat);
+    sound.playClick();
+  }, []);
+
+  const handleSelectPathStyle = useCallback((style: PathStyle) => {
+    pathStyleRef.current = style;
+    setPathStyle(style);
+    sound.playClick();
+  }, []);
+
+  const handleClickLockedItem = useCallback(
+    (unlockLevel: number) => {
+      sound.playError();
+      if (simRef.current) {
+        simRef.current.selection = null;
+        syncHud();
+      }
+      setRightDrawer('levels');
+      flashSaveFeedback(`Desbloqueia no Nível ${unlockLevel}`);
+    },
+    [flashSaveFeedback, syncHud]
+  );
+
+  const handleDismissLevelUp = useCallback(() => {
+    simRef.current?.dismissLevelUp();
+    syncHud();
+  }, [syncHud]);
+
+  const startMovingBuilding = useCallback(
+    (buildingId: string) => {
+      const sim = simRef.current;
+      if (!sim) return;
+      const b = sim.buildings.find((item) => item.id === buildingId);
+      if (!b || b.kind === 'entrance') {
+        sound.playError();
+        return;
+      }
+      movingBuildingIdRef.current = b.id;
+      setMovingBuildingId(b.id);
+      placementRotationRef.current = b.rotation ?? 0;
+      setPlacementRotation(b.rotation ?? 0);
+      toolRef.current = 'move';
+      setActiveTool('move');
+      setRightDrawer('none');
+      sim.selection = null;
+      sound.playClick();
+      syncHud();
+    },
+    [syncHud]
+  );
+
+  const cancelMoving = useCallback(() => {
+    movingBuildingIdRef.current = null;
+    setMovingBuildingId(null);
+    toolRef.current = 'select';
+    setActiveTool('select');
+    sound.playClick();
+  }, []);
+
+  const handleRotatePlacementOrSelection = useCallback(() => {
+    const sim = simRef.current;
+    if (toolRef.current === 'select' && sim?.selection?.type === 'building') {
+      if (sim.rotateBuildingById(sim.selection.id)) {
+        syncHud();
+      }
+      return;
+    }
+    const next = ((placementRotationRef.current + 1) % 4) as BuildingRotation;
+    placementRotationRef.current = next;
+    setPlacementRotation(next);
+    sound.playClick();
+  }, [syncHud]);
+
+  const handleRotateBuildingById = useCallback(
+    (buildingId: string) => {
+      if (simRef.current?.rotateBuildingById(buildingId)) {
+        syncHud();
+      }
+    },
+    [syncHud]
+  );
+
+  const setScreenMode = useCallback((next: GameScreen) => {
+    screenRef.current = next;
+    setScreen(next);
+  }, []);
+
+  const centerCamera = useCallback((resetRotation = false) => {
+    const isSmall = window.innerWidth < 1100 || window.innerHeight < 760;
+    const rot: CameraRotation = resetRotation ? 0 : cameraRef.current.rotation;
+    const focus = gridToWorld(9, 11.2, 0, rot);
+    cameraRef.current = {
+      x: focus.x,
+      y: focus.y,
+      zoom: isSmall ? 0.92 : 1.08,
+      rotation: rot,
+    };
+  }, []);
+
+  const rotateTerrain = useCallback((delta: 1 | -1) => {
+    const cam = cameraRef.current;
+    const w = window.innerWidth;
+    const h = window.innerHeight;
+    const centerGrid = screenToGrid(w / 2, h / 2, cam, w, h);
+    const nextRot = (((cam.rotation + delta) % 4) + 4) % 4 as CameraRotation;
+    const nextWorld = gridToWorld(centerGrid.gx, centerGrid.gy, 0, nextRot);
+    cam.rotation = nextRot;
+    cam.x = nextWorld.x;
+    cam.y = nextWorld.y;
+    sound.playClick();
+  }, []);
+
+  const handleStartNewSlot = useCallback(
+    (slot: number, mode: GameMode) => {
+      const sim = simRef.current!;
+      sim.setupStarterPark(slot, mode);
+      sim.saveToStorage(slot);
+      refreshSlots();
+      movingBuildingIdRef.current = null;
+      setMovingBuildingId(null);
+      toolRef.current = 'select';
+      setActiveTool('select');
+      setRightDrawer('none');
+      centerCamera(true);
+      setScreenMode('PLAYING');
+      syncHud();
+      sound.playBuildStructure();
+    },
+    [centerCamera, refreshSlots, setScreenMode, syncHud]
+  );
+
+  const handleContinueSlot = useCallback(
+    (slot: number) => {
+      const sim = simRef.current!;
+      const ok = sim.loadFromStorage(slot);
+      if (!ok) {
+        sim.setupStarterPark(slot, 'career');
+      }
+      refreshSlots();
+      movingBuildingIdRef.current = null;
+      setMovingBuildingId(null);
+      toolRef.current = 'select';
+      setActiveTool('select');
+      setRightDrawer('none');
+      centerCamera(true);
+      setScreenMode('PLAYING');
+      syncHud();
+      sound.playClick();
+    },
+    [centerCamera, refreshSlots, setScreenMode, syncHud]
+  );
+
+  const handleDeleteSlot = useCallback(
+    (slot: number) => {
+      deleteSlotData(slot);
+      refreshSlots();
+      sound.playClick();
+      syncHud();
+    },
+    [refreshSlots, syncHud]
+  );
+
+  const handleSetSpeed = useCallback(
+    (speed: GameSpeed) => {
+      const sim = simRef.current!;
+      sim.speed = speed;
+      sound.playClick();
+      syncHud();
+    },
+    [syncHud]
+  );
+
+  const handleManualSave = useCallback(() => {
+    const ok = simRef.current!.saveToStorage();
+    refreshSlots();
+    sound.playClick();
+    flashSaveFeedback(ok ? `Espaço ${simRef.current!.activeSlot} salvo!` : 'Erro ao salvar');
+    syncHud();
+  }, [flashSaveFeedback, refreshSlots, syncHud]);
+
+  const handleToggleMute = useCallback(() => {
+    const nowMuted = sound.toggleMute();
+    setMuted(nowMuted);
+  }, []);
+
+  const handleOpenEntrance = useCallback(() => {
+    const sim = simRef.current!;
+    const entrance = sim.getEntrance();
+    movingBuildingIdRef.current = null;
+    setMovingBuildingId(null);
+    toolRef.current = 'select';
+    setActiveTool('select');
+    setRightDrawer('none');
+    sim.selection = { type: 'building', id: entrance.id };
+    sound.playClick();
+    syncHud();
+  }, [syncHud]);
+
+  const handleToggleDrawer = useCallback(
+    (drawer: Exclude<RightDrawerKind, 'none'>) => {
+      setRightDrawer((prev) => {
+        const next = prev === drawer ? 'none' : drawer;
+        if (next !== 'none' && simRef.current) {
+          simRef.current.selection = null;
+          syncHud();
+        }
+        return next;
+      });
+      sound.playClick();
+    },
+    [syncHud]
+  );
+
+  const handleChangePrice = useCallback(
+    (buildingId: string, newPrice: number) => {
+      simRef.current!.setBuildingPrice(buildingId, newPrice);
+      sound.playClick();
+      syncHud();
+    },
+    [syncHud]
+  );
+
+  const handleRepairBuilding = useCallback(
+    (buildingId: string) => {
+      simRef.current!.repairBuilding(buildingId);
+      syncHud();
+    },
+    [syncHud]
+  );
+
+  const handleRestockBuilding = useCallback(
+    (buildingId: string) => {
+      simRef.current!.restockBuilding(buildingId);
+      syncHud();
+    },
+    [syncHud]
+  );
+
+  const handleUpgradeBuilding = useCallback(
+    (buildingId: string) => {
+      simRef.current!.upgradeBuilding(buildingId);
+      syncHud();
+    },
+    [syncHud]
+  );
+
+  const handleDemolishSelected = useCallback(
+    (buildingId: string) => {
+      simRef.current!.demolishBuildingById(buildingId);
+      syncHud();
+    },
+    [syncHud]
+  );
+
+  const handleHireStaff = useCallback(
+    (role: StaffRole) => {
+      simRef.current!.hireStaff(role);
+      syncHud();
+    },
+    [syncHud]
+  );
+
+  const handleFireStaff = useCallback(
+    (id: string) => {
+      simRef.current!.fireStaff(id);
+      syncHud();
+    },
+    [syncHud]
+  );
+
+  const handleUpgradeService = useCallback(
+    (key: ServiceUpgradeKey) => {
+      simRef.current!.upgradeService(key);
+      syncHud();
+    },
+    [syncHud]
+  );
+
+  const handleBuyPlot = useCallback(
+    (plotId: string) => {
+      if (simRef.current!.buyPlot(plotId)) {
+        flashSaveFeedback('Novo terreno desbloqueado!');
+        syncHud();
+      } else {
+        sound.playError();
+      }
+    },
+    [flashSaveFeedback, syncHud]
+  );
+
+  const handleClaimMission = useCallback(
+    (missionId: string) => {
+      if (simRef.current!.claimMission(missionId)) {
+        flashSaveFeedback('Recompensa resgatada!');
+        syncHud();
+      }
+    },
+    [flashSaveFeedback, syncHud]
+  );
+
+  const handleBackToTitle = useCallback(() => {
+    const sim = simRef.current!;
+    sim.saveToStorage();
+    refreshSlots();
+    sim.setupDemoPark();
+    cameraRef.current.rotation = 0;
+    movingBuildingIdRef.current = null;
+    setMovingBuildingId(null);
+    toolRef.current = 'select';
+    setActiveTool('select');
+    setRightDrawer('none');
+    setScreenMode('TITLE_MENU');
+    syncHud();
+  }, [refreshSlots, setScreenMode, syncHud]);
+
+  const adjustZoom = useCallback((delta: number) => {
+    const cam = cameraRef.current;
+    cam.zoom = Math.max(0.55, Math.min(2.1, cam.zoom + delta));
+  }, []);
+
+  // Main 60fps animation & simulation loop (decoupled from React renders)
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    let rafId = 0;
+    let lastTs = performance.now();
+    let hudAccum = 0;
+    let clockSec = 0;
+
+    const resizeCanvas = () => {
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      const w = window.innerWidth;
+      const h = window.innerHeight;
+      canvas.width = Math.floor(w * dpr);
+      canvas.height = Math.floor(h * dpr);
+      canvas.style.width = `${w}px`;
+      canvas.style.height = `${h}px`;
+      ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    };
+
+    resizeCanvas();
+    window.addEventListener('resize', resizeCanvas);
+
+    const frame = (now: number) => {
+      const rawDt = (now - lastTs) / 1000;
+      lastTs = now;
+      const dt = Math.min(Math.max(rawDt, 0), 0.05);
+      clockSec += dt;
+
+      const sim = simRef.current!;
+      const cam = cameraRef.current;
+      const mode = screenRef.current;
+
+      if (mode === 'TITLE_MENU') {
+        cam.rotation = 0;
+        const center = gridToWorld(8.6, 9.6, 0, 0);
+        const isNarrow = window.innerWidth < 900;
+        cam.zoom = isNarrow ? 0.85 : 1.06;
+        cam.x = center.x - (isNarrow ? 0 : 120) + Math.sin(clockSec * 0.25) * 32;
+        cam.y = center.y + Math.cos(clockSec * 0.2) * 18;
+        sim.step(dt);
+      } else if (mode === 'PLAYING') {
+        const keys = heldKeysRef.current;
+        const panSpeed = 420 / cam.zoom;
+        let dx = 0;
+        let dy = 0;
+        if (keys.has('KeyW') || keys.has('ArrowUp')) dy -= 1;
+        if (keys.has('KeyS') || keys.has('ArrowDown')) dy += 1;
+        if (keys.has('KeyA') || keys.has('ArrowLeft')) dx -= 1;
+        if (keys.has('KeyD') || keys.has('ArrowRight')) dx += 1;
+        if (dx !== 0 || dy !== 0) {
+          const len = Math.hypot(dx, dy);
+          cam.x += (dx / len) * panSpeed * dt;
+          cam.y += (dy / len) * panSpeed * dt;
+          cam.x = Math.max(-760, Math.min(760, cam.x));
+          cam.y = Math.max(-100, Math.min(760, cam.y));
+        }
+
+        sim.step(dt);
+
+        hudAccum += dt;
+        if (hudAccum >= 0.22) {
+          hudAccum = 0;
+          setHud(sim.getHudSnapshot());
+        }
+      }
+
+      renderPark(ctx, window.innerWidth, window.innerHeight, sim, {
+        camera: cam,
+        tool: toolRef.current,
+        hoverTile: hoverTileRef.current,
+        movingBuildingId: movingBuildingIdRef.current,
+        placementRotation: placementRotationRef.current,
+        pathStyle: pathStyleRef.current,
+        timeSec: clockSec,
+      });
+
+      rafId = window.requestAnimationFrame(frame);
+    };
+
+    rafId = window.requestAnimationFrame(frame);
+
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', resizeCanvas);
+    };
+  }, []);
+
+  // Keyboard controls & window blur cleanup
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const mode = screenRef.current;
+
+      if (mode === 'TITLE_MENU') {
+        if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          const slots = listSaveSlots();
+          const occupied = slots.find((s) => s.exists);
+          if (occupied) {
+            handleContinueSlot(occupied.slot);
+          } else {
+            handleStartNewSlot(1, 'career');
+          }
+        }
+        return;
+      }
+
+      if (e.code === 'Escape') {
+        e.preventDefault();
+        if (mode === 'PAUSED') {
+          setScreenMode('PLAYING');
+          sound.playClick();
+        } else if (movingBuildingIdRef.current) {
+          cancelMoving();
+        } else if (toolRef.current !== 'select') {
+          setTool('select');
+        } else if (simRef.current?.selection) {
+          simRef.current.selection = null;
+          syncHud();
+        } else if (rightDrawer !== 'none') {
+          setRightDrawer('none');
+        } else {
+          setScreenMode('PAUSED');
+          sound.playClick();
+        }
+        return;
+      }
+
+      if (mode !== 'PLAYING') return;
+
+      heldKeysRef.current.add(e.code);
+
+      if (e.code === 'Space') {
+        e.preventDefault();
+        const sim = simRef.current!;
+        sim.speed = sim.speed === 0 ? 1 : 0;
+        sound.playClick();
+        syncHud();
+        return;
+      }
+
+      if (e.code === 'Tab') {
+        e.preventDefault();
+        const order: ToolbarCategory[] = ['ride', 'service', 'scenery'];
+        const nextIdx = (order.indexOf(categoryRef.current) + 1) % order.length;
+        handleSelectCategory(order[nextIdx]);
+        return;
+      }
+
+      const selectCategorySlot = (slotIndex: number) => {
+        const lists: Record<ToolbarCategory, BuildableKind[]> = {
+          ride: ALL_RIDE_KINDS,
+          service: ALL_SERVICE_KINDS,
+          scenery: ALL_SCENERY_KINDS,
+        };
+        const kind = lists[categoryRef.current][slotIndex];
+        if (!kind) return;
+        const def = BUILDING_CATALOG[kind];
+        const sim = simRef.current;
+        const isSandbox = sim?.gameMode === 'sandbox';
+        const currentLevel = sim?.parkLevel ?? 1;
+        if (!isSandbox && def.unlockLevel > currentLevel) {
+          handleClickLockedItem(def.unlockLevel);
+        } else {
+          setTool(kind);
+        }
+      };
+
+      switch (e.code) {
+        case 'KeyQ':
+          setTool('select');
+          break;
+        case 'Digit1':
+          setTool('path');
+          break;
+        case 'Digit2':
+          selectCategorySlot(0);
+          break;
+        case 'Digit3':
+          selectCategorySlot(1);
+          break;
+        case 'Digit4':
+          selectCategorySlot(2);
+          break;
+        case 'Digit5':
+          selectCategorySlot(3);
+          break;
+        case 'Digit6':
+          selectCategorySlot(4);
+          break;
+        case 'Digit7':
+          selectCategorySlot(5);
+          break;
+        case 'Digit8':
+          selectCategorySlot(6);
+          break;
+        case 'Digit9':
+          selectCategorySlot(7);
+          break;
+        case 'KeyM': {
+          const sim = simRef.current;
+          if (sim?.selection?.type === 'building') {
+            const selB = sim.buildings.find((b) => b.id === sim.selection?.id);
+            if (selB && selB.kind !== 'entrance') {
+              startMovingBuilding(selB.id);
+              break;
+            }
+          }
+          setTool('move');
+          break;
+        }
+        case 'KeyX':
+          setTool('demolish');
+          break;
+        case 'KeyR':
+          handleRotatePlacementOrSelection();
+          break;
+        case 'Comma':
+          rotateTerrain(-1);
+          break;
+        case 'Period':
+          rotateTerrain(1);
+          break;
+        case 'KeyC':
+          centerCamera(false);
+          sound.playClick();
+          break;
+        case 'KeyF':
+          handleToggleDrawer('finance');
+          break;
+        case 'KeyO':
+          handleToggleDrawer('missions');
+          break;
+        case 'KeyP':
+          handleToggleDrawer('levels');
+          break;
+        case 'KeyE':
+          handleToggleDrawer('staff');
+          break;
+        case 'KeyV':
+          handleToggleDrawer('reviews');
+          break;
+        case 'Equal':
+        case 'NumpadAdd':
+          adjustZoom(0.15);
+          break;
+        case 'Minus':
+        case 'NumpadSubtract':
+          adjustZoom(-0.15);
+          break;
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      heldKeysRef.current.delete(e.code);
+    };
+
+    const onBlur = () => {
+      heldKeysRef.current.clear();
+      pointerRef.current.isDown = false;
+      pointerRef.current.mode = 'none';
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onBlur);
+    return () => {
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onBlur);
+    };
+  }, [
+    adjustZoom,
+    cancelMoving,
+    centerCamera,
+    handleClickLockedItem,
+    handleContinueSlot,
+    handleRotatePlacementOrSelection,
+    handleSelectCategory,
+    handleStartNewSlot,
+    handleToggleDrawer,
+    rightDrawer,
+    rotateTerrain,
+    setScreenMode,
+    setTool,
+    startMovingBuilding,
+    syncHud,
+  ]);
+
+  const pickTileFromEvent = (clientX: number, clientY: number): GridPoint | null => {
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
+    const rect = canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    const { gx, gy } = screenToGrid(sx, sy, cameraRef.current, rect.width, rect.height);
+    const tx = Math.floor(gx);
+    const ty = Math.floor(gy);
+    if (!isInBounds(tx, ty)) return null;
+    return { x: tx, y: ty };
+  };
+
+  const applyToolAt = (tile: GridPoint, isContinuousDrag: boolean) => {
+    const sim = simRef.current!;
+    const tool = toolRef.current;
+    const k = `${tile.x},${tile.y}`;
+    if (isContinuousDrag && pointerRef.current.lastPaintedKey === k) return;
+
+    if (tool === 'path') {
+      if (sim.placeWithTool('path', tile.x, tile.y, 0, pathStyleRef.current)) {
+        pointerRef.current.lastPaintedKey = k;
+        syncHud();
+      } else if (!isContinuousDrag) {
+        sound.playError();
+      }
+      return;
+    }
+
+    if (tool === 'demolish') {
+      if (sim.demolishAt(tile.x, tile.y)) {
+        pointerRef.current.lastPaintedKey = k;
+        syncHud();
+      }
+      return;
+    }
+
+    if (tool === 'move') {
+      if (isContinuousDrag) return;
+      const activeMoveId = movingBuildingIdRef.current;
+      if (!activeMoveId) {
+        const picked = sim.getBuildingAt(tile.x, tile.y);
+        if (picked && picked.kind !== 'entrance') {
+          startMovingBuilding(picked.id);
+        } else {
+          sound.playError();
+        }
+      } else {
+        if (sim.moveBuilding(activeMoveId, tile.x, tile.y, placementRotationRef.current)) {
+          movingBuildingIdRef.current = null;
+          setMovingBuildingId(null);
+          toolRef.current = 'select';
+          setActiveTool('select');
+          syncHud();
+        } else {
+          sound.playError();
+        }
+      }
+      return;
+    }
+
+    if (tool !== 'select' && !isContinuousDrag) {
+      if (sim.placeWithTool(tool, tile.x, tile.y, placementRotationRef.current, pathStyleRef.current)) {
+        pointerRef.current.lastPaintedKey = k;
+        syncHud();
+      } else {
+        sound.playError();
+      }
+    }
+  };
+
+  const selectAtScreenPos = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    const sim = simRef.current!;
+    if (!canvas) return;
+    const rect = canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    const cam = cameraRef.current;
+
+    setViewRotation(cam.rotation);
+    const wx = (sx - rect.width / 2) / cam.zoom + cam.x;
+    const wy = (sy - rect.height / 2) / cam.zoom + cam.y;
+
+    // 1. Check staff members first so they're easy to inspect
+    let closestStaffId: string | null = null;
+    let closestStaffDist = 17;
+    for (const s of sim.staff) {
+      const p = gridToWorld(s.x, s.y, 10, cam.rotation);
+      const d = Math.hypot(wx - p.x, wy - p.y);
+      if (d < closestStaffDist) {
+        closestStaffDist = d;
+        closestStaffId = s.id;
+      }
+    }
+    if (closestStaffId) {
+      setRightDrawer('none');
+      sim.selection = { type: 'staff', id: closestStaffId };
+      sound.playClick();
+      syncHud();
+      return;
+    }
+
+    // 2. Check walking/queuing visitors
+    let closestVisitorId: string | null = null;
+    let closestDist = 16;
+    for (const v of sim.visitors) {
+      if (v.state === 'USING_BUILDING') continue;
+      const p = gridToWorld(v.x, v.y, 10, cam.rotation);
+      const d = Math.hypot(wx - p.x, wy - p.y);
+      if (d < closestDist) {
+        closestDist = d;
+        closestVisitorId = v.id;
+      }
+    }
+
+    if (closestVisitorId) {
+      setRightDrawer('none');
+      sim.selection = { type: 'visitor', id: closestVisitorId };
+      sound.playClick();
+      syncHud();
+      return;
+    }
+
+    // 3. Check building footprint, litter, or locked land plot
+    const tile = pickTileFromEvent(clientX, clientY);
+    if (tile) {
+      const building = sim.getBuildingAt(tile.x, tile.y);
+      if (building) {
+        setRightDrawer('none');
+        sim.selection = { type: 'building', id: building.id };
+        sound.playClick();
+        syncHud();
+        return;
+      }
+
+      if (sim.litter.has(tileKey(tile.x, tile.y))) {
+        sim.cleanLitterAt(tile.x, tile.y);
+        syncHud();
+        return;
+      }
+
+      if (!sim.isTileUnlocked(tile.x, tile.y)) {
+        const plot = getPlotForTile(tile.x, tile.y);
+        if (plot) {
+          setRightDrawer('none');
+          sim.selection = { type: 'plot', id: plot.id };
+          sound.playClick();
+          syncHud();
+          return;
+        }
+      }
+    }
+
+    sim.selection = null;
+    syncHud();
+  };
+
+  const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (screenRef.current !== 'PLAYING') return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+
+    const p = pointerRef.current;
+    p.isDown = true;
+    p.button = e.button;
+    p.startX = e.clientX;
+    p.startY = e.clientY;
+    p.lastX = e.clientX;
+    p.lastY = e.clientY;
+    p.dragged = false;
+    p.lastPaintedKey = '';
+
+    if (e.button === 1 || e.button === 2) {
+      p.mode = 'pan';
+      return;
+    }
+
+    if (toolRef.current === 'select') {
+      p.mode = 'pan';
+    } else if (toolRef.current === 'path' || toolRef.current === 'demolish') {
+      p.mode = 'paint';
+      const tile = pickTileFromEvent(e.clientX, e.clientY);
+      if (tile) applyToolAt(tile, false);
+    } else {
+      p.mode = 'none';
+      const tile = pickTileFromEvent(e.clientX, e.clientY);
+      if (tile) applyToolAt(tile, false);
+    }
+  };
+
+  const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (screenRef.current !== 'PLAYING') return;
+
+    hoverTileRef.current = pickTileFromEvent(e.clientX, e.clientY);
+    const p = pointerRef.current;
+    if (!p.isDown) return;
+
+    const dx = e.clientX - p.lastX;
+    const dy = e.clientY - p.lastY;
+    if (Math.hypot(e.clientX - p.startX, e.clientY - p.startY) > 6) {
+      p.dragged = true;
+    }
+
+    if (p.mode === 'pan') {
+      const cam = cameraRef.current;
+      cam.x = Math.max(-760, Math.min(760, cam.x - dx / cam.zoom));
+      cam.y = Math.max(-100, Math.min(760, cam.y - dy / cam.zoom));
+    } else if (p.mode === 'paint') {
+      const tile = hoverTileRef.current;
+      if (tile) applyToolAt(tile, true);
+    }
+
+    p.lastX = e.clientX;
+    p.lastY = e.clientY;
+  };
+
+  const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    if (screenRef.current !== 'PLAYING') return;
+    const p = pointerRef.current;
+    if (!p.isDown) return;
+
+    if (!p.dragged) {
+      if (p.button === 2) {
+        if (movingBuildingIdRef.current) {
+          cancelMoving();
+        } else if (toolRef.current !== 'select') {
+          setTool('select');
+        }
+      } else if (p.button === 0 && toolRef.current === 'select') {
+        selectAtScreenPos(e.clientX, e.clientY);
+      }
+    }
+
+    p.isDown = false;
+    p.mode = 'none';
+  };
+
+  const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
+    if (screenRef.current !== 'PLAYING') return;
+    const factor = e.deltaY < 0 ? 0.12 : -0.12;
+    adjustZoom(factor);
+  };
+
+  const fairEntrancePrice = simRef.current!.getFairEntrancePrice();
+  const isSelectedPlotAdjacent = hud.selectedPlot
+    ? simRef.current!.isPlotAdjacentToUnlocked(hud.selectedPlot.id)
+    : false;
+
+  const canvasCursor =
+    screen !== 'PLAYING'
+      ? 'default'
+      : activeTool === 'move'
+        ? movingBuildingId
+          ? 'move'
+          : 'pointer'
+        : activeTool === 'select'
+          ? 'grab'
+          : activeTool === 'demolish'
+            ? 'crosshair'
+            : 'cell';
+
+  const hasMechanic = hud.staff.some((s) => s.role === 'mechanic');
+  const hasStocker = hud.staff.some((s) => s.role === 'stocker');
+  const hasJanitor = hud.staff.some((s) => s.role === 'janitor');
+
+  const movingBuildingObj = movingBuildingId
+    ? simRef.current!.buildings.find((b) => b.id === movingBuildingId) ?? null
+    : null;
+
+  const contextualBanner = (() => {
+    if (screen !== 'PLAYING') return null;
+    if (movingBuildingObj) {
+      return `Movendo ${getBuildingName(movingBuildingObj.kind)} — R gira · clique no novo local (Esc cancela)`;
+    }
+    if (activeTool === 'move') {
+      return 'Clique em uma atração, serviço ou paisagem para mover de lugar (sem custo)';
+    }
+    if (hud.brokenCount > 0 && !hasMechanic) {
+      return hud.parkLevel >= STAFF_CATALOG.mechanic.unlockLevel
+        ? `${hud.brokenCount} atração quebrada! Contrate um Mecânico em Equipe (E) para automatizar consertos.`
+        : `${hud.brokenCount} atração quebrada! Clique nela para reparar agora (Mecânico desbloqueia no Nv. 2).`;
+    }
+    if (hud.outOfStockCount > 0 && !hasStocker) {
+      return hud.parkLevel >= STAFF_CATALOG.stocker.unlockLevel
+        ? `${hud.outOfStockCount} loja sem estoque! Contrate um Repositor em Equipe (E) para repor automaticamente.`
+        : `${hud.outOfStockCount} loja sem estoque! Clique nela para reabastecer (Repositor desbloqueia no Nv. 3).`;
+    }
+    if (hud.litterCount >= 4 && !hasJanitor) {
+      return hud.parkLevel >= STAFF_CATALOG.janitor.unlockLevel
+        ? `${hud.litterCount} lixos no chão! Contrate um Zelador em Equipe (E) ou coloque Lixeiras.`
+        : `${hud.litterCount} lixos no chão! Clique no lixo para limpar ou coloque Lixeiras na aba Serviços.`;
+    }
+    if (hud.rideCount === 0) {
+      return hud.disconnectedCount > 0
+        ? 'Conecte um caminho (1) até a construção para os visitantes entrarem.'
+        : 'Construa um Carrossel (2) ao lado do caminho e clique nos terrenos escuros para expandir.';
+    }
+    return null;
+  })();
+
+  const hasInspectorOpen = Boolean(
+    hud.selectedBuilding || hud.selectedVisitor || hud.selectedStaff || hud.selectedPlot
+  );
+
+  return (
+    <div className="relative w-full h-full overflow-hidden bg-[#CBE7F5]">
+      <canvas
+        ref={canvasRef}
+        onPointerDown={handlePointerDown}
+        onPointerMove={handlePointerMove}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={handlePointerUp}
+        onPointerLeave={() => {
+          hoverTileRef.current = null;
+        }}
+        onWheel={handleWheel}
+        onContextMenu={(e) => e.preventDefault()}
+        className="block w-full h-full"
+        style={{ cursor: canvasCursor }}
+      />
+
+      {screen === 'TITLE_MENU' && (
+        <TitleScreen
+          slots={saveSlots}
+          onContinueSlot={handleContinueSlot}
+          onNewSlot={handleStartNewSlot}
+          onDeleteSlot={handleDeleteSlot}
+        />
+      )}
+
+      {screen !== 'TITLE_MENU' && (
+        <>
+          <TopHud
+            hud={hud}
+            muted={muted}
+            levelsOpen={rightDrawer === 'levels'}
+            financeOpen={rightDrawer === 'finance'}
+            missionsOpen={rightDrawer === 'missions'}
+            reviewsOpen={rightDrawer === 'reviews'}
+            staffOpen={rightDrawer === 'staff'}
+            saveFeedback={saveFeedback}
+            onSetSpeed={handleSetSpeed}
+            onOpenEntrance={handleOpenEntrance}
+            onToggleFinance={() => handleToggleDrawer('finance')}
+            onToggleMissions={() => handleToggleDrawer('missions')}
+            onToggleLevels={() => handleToggleDrawer('levels')}
+            onToggleStaff={() => handleToggleDrawer('staff')}
+            onToggleReviews={() => handleToggleDrawer('reviews')}
+            onSave={handleManualSave}
+            onToggleMute={handleToggleMute}
+            onOpenMenu={() => {
+              sound.playClick();
+              setScreenMode(screen === 'PAUSED' ? 'PLAYING' : 'PAUSED');
+            }}
+          />
+
+          {/* Compact Special Event Notice (top-left, unobtrusive) */}
+          {hud.activeEvent && screen === 'PLAYING' && (
+            <div className="fixed top-[62px] left-2.5 z-10 max-w-[300px] pointer-events-none">
+              <div className="park-panel rounded-xl px-3 py-2 flex items-start gap-2 border-l-4 border-l-[#F59E0B]">
+                <Sparkles className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />
+                <div className="min-w-0">
+                  <div className="text-xs font-bold text-[#2B2A27] leading-tight">
+                    Evento: {hud.activeEvent.title}
+                  </div>
+                  <div className="text-[11px] text-[#5C574D] mt-0.5 leading-snug">
+                    {hud.activeEvent.description}
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Non-blocking Level-Up Celebration Banner */}
+          {hud.recentLevelUp && screen === 'PLAYING' && (
+            <div className="fixed top-[62px] left-1/2 -translate-x-1/2 z-30 w-[92vw] max-w-[440px] pointer-events-auto">
+              <div className="park-panel rounded-2xl border-2 border-[#EAB308] bg-[#FFFBEB] px-4 py-3 flex items-start gap-3">
+                <div className="w-9 h-9 rounded-xl bg-[#F59E0B] text-[#FFFDF7] inline-flex items-center justify-center shrink-0 mt-0.5">
+                  <Award className="w-5 h-5" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="font-display font-bold text-sm text-[#2B2A27] truncate">
+                      Nível {hud.recentLevelUp.level}: {hud.recentLevelUp.title}!
+                    </div>
+                    {hud.recentLevelUp.rewardMoney > 0 && (
+                      <span className="font-mono-num text-xs font-bold text-[#15803D] shrink-0">
+                        +R$ {hud.recentLevelUp.rewardMoney.toLocaleString('pt-BR')}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs text-[#5C574D] mt-0.5 leading-snug">
+                    Desbloqueado: {hud.recentLevelUp.unlocks.join(' · ')}
+                  </p>
+                  <div className="mt-2 flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        handleDismissLevelUp();
+                        if (simRef.current) simRef.current.selection = null;
+                        setRightDrawer('levels');
+                        sound.playClick();
+                      }}
+                      className="park-btn h-7 px-2.5 rounded-lg bg-[#D97706] hover:bg-[#B45309] text-[#FFFDF7] text-[11px] font-bold cursor-pointer"
+                    >
+                      Ver novidades
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleDismissLevelUp}
+                      className="park-btn h-7 px-2 rounded-lg hover:bg-[#F3E8C8] text-[#6E695E] text-[11px] font-semibold cursor-pointer"
+                    >
+                      Fechar
+                    </button>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={handleDismissLevelUp}
+                  aria-label="Fechar aviso de nível"
+                  className="park-btn h-7 w-7 rounded-lg hover:bg-[#F3E8C8] text-[#6E695E] inline-flex items-center justify-center cursor-pointer shrink-0"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            </div>
+          )}
+
+          <InspectorPanel
+            hud={hud}
+            fairEntrancePrice={fairEntrancePrice}
+            isSelectedPlotAdjacent={isSelectedPlotAdjacent}
+            onClose={() => {
+              if (simRef.current) simRef.current.selection = null;
+              syncHud();
+            }}
+            onChangePrice={handleChangePrice}
+            onRepairBuilding={handleRepairBuilding}
+            onRestockBuilding={handleRestockBuilding}
+            onUpgradeBuilding={handleUpgradeBuilding}
+            onRotateBuilding={handleRotateBuildingById}
+            onStartMoveBuilding={startMovingBuilding}
+            onDemolishBuilding={handleDemolishSelected}
+            onFireStaff={handleFireStaff}
+            onBuyPlot={handleBuyPlot}
+          />
+
+          {rightDrawer === 'finance' && !hasInspectorOpen && (
+            <FinancePanel hud={hud} onClose={() => setRightDrawer('none')} />
+          )}
+
+          {rightDrawer === 'missions' && !hasInspectorOpen && (
+            <MissionsPanel
+              hud={hud}
+              onClaimMission={handleClaimMission}
+              onClose={() => setRightDrawer('none')}
+            />
+          )}
+
+          {rightDrawer === 'levels' && !hasInspectorOpen && (
+            <ProgressionPanel hud={hud} onClose={() => setRightDrawer('none')} />
+          )}
+
+          {rightDrawer === 'reviews' && !hasInspectorOpen && (
+            <ReviewsPanel
+              reviews={hud.reviews}
+              averageRating={hud.averageReviewRating}
+              onClose={() => setRightDrawer('none')}
+            />
+          )}
+
+          {rightDrawer === 'staff' && !hasInspectorOpen && (
+            <StaffAndUpgradesPanel
+              hud={hud}
+              onClose={() => setRightDrawer('none')}
+              onHireStaff={handleHireStaff}
+              onFireStaff={handleFireStaff}
+              onUpgradeService={handleUpgradeService}
+            />
+          )}
+
+          {/* Compact Camera Zoom, Terrain Rotation & Center Controls */}
+          <div className="fixed left-2.5 bottom-[112px] z-20 flex flex-col gap-1 pointer-events-auto">
+            <div className="park-panel rounded-xl p-1 flex flex-col gap-1">
+              <button
+                type="button"
+                onClick={() => rotateTerrain(-1)}
+                title="Girar terreno para esquerda (,)"
+                aria-label="Girar terreno para esquerda"
+                className="park-btn h-9 w-9 rounded-lg hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => rotateTerrain(1)}
+                title="Girar terreno para direita (.)"
+                aria-label="Girar terreno para direita"
+                className="park-btn h-9 w-9 rounded-lg hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
+              >
+                <RotateCw className="w-4 h-4" />
+              </button>
+              <div className="h-px bg-[#E3DBC9] mx-1" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={() => adjustZoom(0.18)}
+                title="Aproximar (+)"
+                aria-label="Aproximar"
+                className="park-btn h-9 w-9 rounded-lg hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
+              >
+                <Plus className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => adjustZoom(-0.18)}
+                title="Afastar (-)"
+                aria-label="Afastar"
+                className="park-btn h-9 w-9 rounded-lg hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
+              >
+                <Minus className="w-4 h-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  centerCamera(false);
+                  sound.playClick();
+                }}
+                title="Centralizar câmera (C)"
+                aria-label="Centralizar câmera"
+                className="park-btn h-9 w-9 rounded-lg hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
+              >
+                <Crosshair className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+
+          {contextualBanner && (
+            <div className="fixed bottom-[114px] left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden sm:block">
+              <div className="park-panel rounded-xl px-3.5 py-1.5 text-xs font-semibold text-[#4A4740] whitespace-nowrap">
+                {contextualBanner}
+              </div>
+            </div>
+          )}
+
+          <BuildToolbar
+            activeTool={activeTool}
+            activeCategory={activeCategory}
+            money={hud.money}
+            parkLevel={hud.parkLevel}
+            isSandbox={hud.gameMode === 'sandbox'}
+            isMoving={Boolean(movingBuildingId)}
+            pathStyle={pathStyle}
+            placementRotation={placementRotation}
+            onSelectCategory={handleSelectCategory}
+            onSelectTool={setTool}
+            onSelectPathStyle={handleSelectPathStyle}
+            onRotatePlacement={handleRotatePlacementOrSelection}
+            onClickLockedItem={handleClickLockedItem}
+          />
+        </>
+      )}
+
+      {screen === 'PAUSED' && (
+        <PauseModal
+          activeSlot={hud.activeSlot}
+          gameMode={hud.gameMode}
+          onResume={() => {
+            sound.playClick();
+            setScreenMode('PLAYING');
+          }}
+          onSave={handleManualSave}
+          onNewPark={(mode) => handleStartNewSlot(hud.activeSlot, mode)}
+          onBackToTitle={handleBackToTitle}
+        />
+      )}
+    </div>
+  );
+}

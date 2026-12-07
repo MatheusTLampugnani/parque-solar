@@ -1,0 +1,6 @@
+{
+  "name": "Parque Solar",
+  "description": "Jogo 2D isométrico de gestão de parque de diversões estilo Parkitect, com construção de caminhos, atrações, lojas, visitantes com necessidades e salvamento local.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

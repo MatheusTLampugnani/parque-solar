@@ -1,0 +1,410 @@
+import React from 'react';
+import {
+  Award,
+  CloudRain,
+  FastForward,
+  HardHat,
+  Menu,
+  MessageSquareText,
+  Moon,
+  Pause,
+  Play,
+  Save,
+  Smile,
+  Sun,
+  Sunset,
+  Target,
+  Ticket,
+  TrendingUp,
+  Users,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import { GameSpeed, HudSnapshot } from '../game/types';
+
+interface TopHudProps {
+  hud: HudSnapshot;
+  muted: boolean;
+  levelsOpen: boolean;
+  financeOpen: boolean;
+  missionsOpen: boolean;
+  reviewsOpen: boolean;
+  staffOpen: boolean;
+  saveFeedback: string | null;
+  onSetSpeed: (speed: GameSpeed) => void;
+  onOpenEntrance: () => void;
+  onToggleFinance: () => void;
+  onToggleMissions: () => void;
+  onToggleLevels: () => void;
+  onToggleStaff: () => void;
+  onToggleReviews: () => void;
+  onSave: () => void;
+  onToggleMute: () => void;
+  onOpenMenu: () => void;
+}
+
+export const TopHud: React.FC<TopHudProps> = ({
+  hud,
+  muted,
+  levelsOpen,
+  financeOpen,
+  missionsOpen,
+  reviewsOpen,
+  staffOpen,
+  saveFeedback,
+  onSetSpeed,
+  onOpenEntrance,
+  onToggleFinance,
+  onToggleMissions,
+  onToggleLevels,
+  onToggleStaff,
+  onToggleReviews,
+  onSave,
+  onToggleMute,
+  onOpenMenu,
+}) => {
+  const timeStr = `${String(hud.hour).padStart(2, '0')}:${String(hud.minute).padStart(2, '0')}`;
+  const moneyStr = `R$ ${hud.money.toLocaleString('pt-BR')}`;
+
+  const ratingColor =
+    hud.parkRating >= 75
+      ? 'text-[#15803D]'
+      : hud.parkRating >= 50
+        ? 'text-[#B45309]'
+        : 'text-[#DC2626]';
+
+  const xpProgressPct =
+    hud.nextLevelXp === null
+      ? 100
+      : Math.min(
+          100,
+          Math.max(
+            0,
+            Math.round(
+              ((hud.parkXp - hud.currentLevelMinXp) /
+                Math.max(1, hud.nextLevelXp - hud.currentLevelMinXp)) *
+                100
+            )
+          )
+        );
+
+  const weatherTooltip =
+    hud.weather === 'rainy'
+      ? 'Chuva — visitantes procuram guarda-chuvas na Loja de Lembranças'
+      : hud.dayFraction >= 0.78
+        ? 'Noite — postes iluminam os caminhos'
+        : hud.dayFraction >= 0.62
+          ? 'Entardecer — iluminação do parque acendendo'
+          : 'Dia ensolarado';
+
+  const weatherIcon =
+    hud.weather === 'rainy' ? (
+      <CloudRain className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+    ) : hud.dayFraction >= 0.78 ? (
+      <Moon className="w-3.5 h-3.5 text-[#4F46E5] shrink-0" />
+    ) : hud.dayFraction >= 0.62 ? (
+      <Sunset className="w-3.5 h-3.5 text-[#EA580C] shrink-0" />
+    ) : (
+      <Sun className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
+    );
+
+  const cycleMobileSpeed = () => {
+    const order: GameSpeed[] = [1, 2, 4, 0];
+    const idx = order.indexOf(hud.speed);
+    const next = order[(idx + 1) % order.length];
+    onSetSpeed(next);
+  };
+
+  return (
+    <>
+      <div className="fixed top-[calc(0.5rem+env(safe-area-inset-top))] sm:top-2.5 left-2 right-2 sm:left-2.5 sm:right-2.5 z-20 flex items-center justify-between gap-1.5 sm:gap-2 pointer-events-none">
+        {/* Left Cluster: Core Park Metrics + Finance, Level, Missions, Entrance, Staff & Reviews */}
+        <div className="park-panel rounded-xl px-1.5 sm:px-2 py-1 sm:py-1.5 flex items-center gap-1 sm:gap-2 pointer-events-auto min-h-[44px] flex-1 min-w-0 sm:flex-initial sm:max-w-[70vw] overflow-x-auto no-scrollbar touch-scroll-x">
+          <button
+            type="button"
+            onClick={onToggleFinance}
+            className={`park-btn inline-flex items-center gap-1 sm:gap-1.5 px-2 min-h-[34px] sm:min-h-[30px] rounded-lg cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27] ${
+              financeOpen
+                ? 'bg-[#15803D] text-[#FFFDF7]'
+                : 'hover:bg-[#EFE9DA] text-[#15803D]'
+            }`}
+            title="Abrir relatório de finanças diárias (F)"
+          >
+            <TrendingUp className="w-3.5 h-3.5 shrink-0" />
+            <span className="font-mono-num text-xs sm:text-sm font-bold">{moneyStr}</span>
+          </button>
+
+          <div className="w-px h-5 bg-[#E3DBC9] shrink-0" aria-hidden="true" />
+
+          <div className="flex items-center gap-1 whitespace-nowrap shrink-0 px-0.5" title="Visitantes no parque">
+            <Users className="w-3.5 h-3.5 text-[#2E86DE]" />
+            <span className="font-mono-num text-xs sm:text-sm font-bold text-[#2B2A27]">
+              {hud.visitorCount}
+            </span>
+          </div>
+
+          <div className="w-px h-5 bg-[#E3DBC9] shrink-0" aria-hidden="true" />
+
+          <div className="flex items-center gap-1 whitespace-nowrap shrink-0 px-0.5" title="Satisfação do parque (0 a 100)">
+            <Smile className={`w-3.5 h-3.5 ${ratingColor}`} />
+            <span className={`font-mono-num text-xs sm:text-sm font-bold ${ratingColor}`}>
+              {hud.parkRating}
+            </span>
+          </div>
+
+          {/* Mobile compact weather + day indicator */}
+          <div className="w-px h-5 bg-[#E3DBC9] shrink-0 sm:hidden" aria-hidden="true" />
+          <div
+            className="flex sm:hidden items-center gap-1 px-0.5 text-xs font-semibold text-[#5C574D] whitespace-nowrap shrink-0"
+            title={weatherTooltip}
+          >
+            {weatherIcon}
+            <span className="font-mono-num text-[#2B2A27]">D{hud.day}</span>
+          </div>
+
+          <div className="w-px h-5 bg-[#E3DBC9] shrink-0" aria-hidden="true" />
+
+          <button
+            type="button"
+            onClick={onToggleLevels}
+            className={`park-btn inline-flex items-center gap-1 sm:gap-1.5 px-2 min-h-[34px] sm:min-h-[30px] rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27] ${
+              levelsOpen
+                ? 'bg-[#D97706] text-[#FFFDF7]'
+                : 'bg-[#F6F1E4] hover:bg-[#ECE4D2] text-[#2B2A27]'
+            }`}
+            title={`Nível ${hud.parkLevel}: ${hud.parkLevelTitle} (${hud.parkXp} XP) — Ver desbloqueios (P)`}
+          >
+            <Award className={`w-3.5 h-3.5 ${levelsOpen ? 'text-[#FFFDF7]' : 'text-[#D97706]'}`} />
+            <span className="font-mono-num font-bold">
+              {hud.gameMode === 'sandbox' ? 'Livre' : `Nv.${hud.parkLevel}`}
+            </span>
+            {hud.gameMode !== 'sandbox' && (
+              <span
+                className={`hidden md:inline-block w-7 h-1.5 rounded-full overflow-hidden ${
+                  levelsOpen ? 'bg-[#92400E]/40' : 'bg-[#DFD6C2]'
+                }`}
+                aria-hidden="true"
+              >
+                <span
+                  className={`block h-full rounded-full ${
+                    levelsOpen ? 'bg-[#FFFDF7]' : 'bg-[#F59E0B]'
+                  }`}
+                  style={{ width: `${xpProgressPct}%` }}
+                />
+              </span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleMissions}
+            className={`park-btn relative inline-flex items-center gap-1 sm:gap-1.5 px-2 min-h-[34px] sm:min-h-[30px] rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27] ${
+              missionsOpen
+                ? 'bg-[#22A06B] text-[#FFFDF7]'
+                : hud.claimableMissionCount > 0
+                  ? 'bg-[#DCFCE7] hover:bg-[#BBF7D0] text-[#15803D]'
+                  : 'bg-[#F6F1E4] hover:bg-[#ECE4D2] text-[#2B2A27]'
+            }`}
+            title="Ver missões e objetivos do parque (O)"
+          >
+            <Target className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Missões</span>
+            {hud.claimableMissionCount > 0 && (
+              <span className="font-mono-num font-bold">+{hud.claimableMissionCount}</span>
+            )}
+          </button>
+
+          <button
+            type="button"
+            onClick={onOpenEntrance}
+            className="park-btn inline-flex sm:hidden xl:inline-flex items-center gap-1 sm:gap-1.5 px-2 min-h-[34px] sm:min-h-[30px] rounded-lg bg-[#F6F1E4] hover:bg-[#ECE4D2] text-[#2B2A27] text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27]"
+            title="Ajustar preço da entrada geral"
+          >
+            <Ticket className="w-3.5 h-3.5 text-[#E54D3C]" />
+            <span className="font-mono-num font-bold text-[#2B2A27]">R$ {hud.entrancePrice}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleStaff}
+            className={`park-btn inline-flex items-center gap-1 sm:gap-1.5 px-2 min-h-[34px] sm:min-h-[30px] rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27] ${
+              staffOpen
+                ? 'bg-[#2563EB] text-[#FFFDF7]'
+                : 'bg-[#F6F1E4] hover:bg-[#ECE4D2] text-[#2B2A27]'
+            }`}
+            title="Contratar funcionários e comprar upgrades de serviços (E)"
+          >
+            <HardHat className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">Equipe</span>
+            <span className="font-mono-num font-bold">{hud.staff.length}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleReviews}
+            className={`park-btn inline-flex items-center gap-1 sm:gap-1.5 px-2 min-h-[34px] sm:min-h-[30px] rounded-lg text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27] ${
+              reviewsOpen
+                ? 'bg-[#E54D3C] text-[#FFFDF7]'
+                : 'bg-[#F6F1E4] hover:bg-[#ECE4D2] text-[#2B2A27]'
+            }`}
+            title="Ver avaliações dos visitantes (V)"
+          >
+            <MessageSquareText className="w-3.5 h-3.5" />
+            <span className="hidden xl:inline">Avaliações</span>
+            <span className="font-mono-num font-bold">{hud.reviews.length}</span>
+          </button>
+        </div>
+
+        {/* Right Cluster: Compact Speed Cycle + Menu on Mobile; Full Controls on sm+ */}
+        <div className="flex items-center gap-1.5 sm:gap-2 pointer-events-auto shrink-0">
+          {saveFeedback && (
+            <div className="hidden sm:block park-panel rounded-lg px-3 py-1.5 text-xs font-semibold text-[#15803D] whitespace-nowrap shrink-0">
+              {saveFeedback}
+            </div>
+          )}
+
+          {/* Mobile Compact Speed + Menu */}
+          <div className="park-panel rounded-xl p-1 flex sm:hidden items-center gap-1 min-h-[44px]">
+            <button
+              type="button"
+              onClick={cycleMobileSpeed}
+              aria-label="Alternar velocidade do tempo"
+              title="Toque para alternar velocidade (1x, 2x, 4x, Pausado)"
+              className={`park-btn h-9 min-w-[40px] px-2 rounded-lg inline-flex items-center justify-center gap-1 text-xs font-bold cursor-pointer shrink-0 ${
+                hud.speed === 0
+                  ? 'bg-[#E54D3C] text-[#FFFDF7]'
+                  : hud.speed >= 2
+                    ? 'bg-[#FFF3D1] text-[#B45309] border border-[#EAB308]'
+                    : 'bg-[#EFE9DA] text-[#2B2A27]'
+              }`}
+            >
+              {hud.speed === 0 ? (
+                <Pause className="w-3.5 h-3.5" />
+              ) : hud.speed === 1 ? (
+                <Play className="w-3.5 h-3.5" />
+              ) : (
+                <span className="font-mono-num">{hud.speed}x</span>
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onOpenMenu}
+              className="park-btn h-9 w-9 rounded-lg hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer shrink-0"
+              aria-label="Menu"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Desktop / Tablet / Steam Deck Clock + Speed + Actions */}
+          <div className="hidden sm:flex park-panel rounded-xl px-2 py-1 items-center gap-1.5 min-h-[44px]">
+            <div
+              className="px-1.5 text-xs font-semibold text-[#5C574D] whitespace-nowrap shrink-0 flex items-center gap-1.5"
+              title={weatherTooltip}
+            >
+              {weatherIcon}
+              <span>Dia {hud.day}</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono-num text-[#2B2A27]">{timeStr}</span>
+            </div>
+
+            <div className="flex items-center bg-[#EFE9DA] rounded-lg p-0.5 gap-0.5">
+              <SpeedButton
+                active={hud.speed === 0}
+                label="Pausar (Espaço)"
+                onClick={() => onSetSpeed(0)}
+              >
+                <Pause className="w-3.5 h-3.5" />
+              </SpeedButton>
+              <SpeedButton
+                active={hud.speed === 1}
+                label="Velocidade normal (1x)"
+                onClick={() => onSetSpeed(1)}
+              >
+                <Play className="w-3.5 h-3.5" />
+              </SpeedButton>
+              <SpeedButton
+                active={hud.speed === 2}
+                label="Rápido (2x)"
+                onClick={() => onSetSpeed(2)}
+              >
+                <span className="font-mono-num text-xs font-bold">2x</span>
+              </SpeedButton>
+              <SpeedButton
+                active={hud.speed === 4}
+                label="Muito rápido (4x)"
+                onClick={() => onSetSpeed(4)}
+              >
+                <FastForward className="w-3.5 h-3.5" />
+              </SpeedButton>
+            </div>
+          </div>
+
+          <div className="hidden sm:flex park-panel rounded-xl p-1 items-center gap-1 min-h-[44px]">
+            <button
+              type="button"
+              onClick={onSave}
+              className="park-btn h-9 px-2 rounded-lg hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27]"
+              title="Salvar progresso no navegador"
+            >
+              <Save className="w-4 h-4 text-[#22A06B]" />
+              <span className="hidden xl:inline">Salvar</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleMute}
+              className="park-btn h-9 w-9 rounded-lg hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27]"
+              title={muted ? 'Ativar som' : 'Silenciar som'}
+              aria-label={muted ? 'Ativar som' : 'Silenciar som'}
+            >
+              {muted ? <VolumeX className="w-4 h-4 text-[#8A8375]" /> : <Volume2 className="w-4 h-4" />}
+            </button>
+
+            <button
+              type="button"
+              onClick={onOpenMenu}
+              className="park-btn h-9 w-9 rounded-lg hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27]"
+              title="Menu e controles (Esc)"
+              aria-label="Menu"
+            >
+              <Menu className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Mobile Save / Feedback Toast (never squeezes top bar) */}
+      {saveFeedback && (
+        <div className="sm:hidden fixed top-[calc(3.75rem+env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-30 pointer-events-none">
+          <div className="park-panel rounded-xl px-3.5 py-1.5 text-xs font-semibold text-[#15803D] whitespace-nowrap">
+            {saveFeedback}
+          </div>
+        </div>
+      )}
+    </>
+  );
+};
+
+interface SpeedButtonProps {
+  active: boolean;
+  label: string;
+  onClick: () => void;
+  children: React.ReactNode;
+}
+
+const SpeedButton: React.FC<SpeedButtonProps> = ({ active, label, onClick, children }) => (
+  <button
+    type="button"
+    onClick={onClick}
+    title={label}
+    aria-label={label}
+    className={`park-btn h-8 min-w-[30px] px-1.5 rounded-md inline-flex items-center justify-center cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27] ${
+      active
+        ? 'bg-[#E54D3C] text-[#FFFDF7] shadow-xs'
+        : 'text-[#4F4B42] hover:text-[#2B2A27] hover:bg-[#E4DCCB]'
+    }`}
+  >
+    {children}
+  </button>
+);
