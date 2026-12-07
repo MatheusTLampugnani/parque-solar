@@ -102,6 +102,8 @@ export default function App() {
     mode: 'none',
     lastPaintedKey: '',
   });
+  const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
+  const pinchRef = useRef<{ dist: number; centerX: number; centerY: number } | null>(null);
 
   const [screen, setScreen] = useState<GameScreen>('TITLE_MENU');
   const [activeTool, setActiveTool] = useState<ToolId>('select');
@@ -736,6 +738,8 @@ export default function App() {
 
     const onBlur = () => {
       heldKeysRef.current.clear();
+      activePointersRef.current.clear();
+      pinchRef.current = null;
       pointerRef.current.isDown = false;
       pointerRef.current.mode = 'none';
     };
@@ -928,7 +932,21 @@ export default function App() {
     if (screenRef.current !== 'PLAYING') return;
     e.currentTarget.setPointerCapture(e.pointerId);
 
+    activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
     const p = pointerRef.current;
+
+    if (activePointersRef.current.size === 2) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const centerX = (pts[0].x + pts[1].x) / 2;
+      const centerY = (pts[0].y + pts[1].y) / 2;
+      pinchRef.current = { dist, centerX, centerY };
+      p.isDown = true;
+      p.dragged = true;
+      p.mode = 'none';
+      return;
+    }
+
     p.isDown = true;
     p.button = e.button;
     p.startX = e.clientX;
@@ -959,13 +977,40 @@ export default function App() {
   const handlePointerMove = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (screenRef.current !== 'PLAYING') return;
 
+    if (activePointersRef.current.has(e.pointerId)) {
+      activePointersRef.current.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    }
+
+    if (activePointersRef.current.size === 2 && pinchRef.current) {
+      const pts = Array.from(activePointersRef.current.values());
+      const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
+      const centerX = (pts[0].x + pts[1].x) / 2;
+      const centerY = (pts[0].y + pts[1].y) / 2;
+      const cam = cameraRef.current;
+
+      if (pinchRef.current.dist > 4) {
+        const scale = dist / pinchRef.current.dist;
+        cam.zoom = Math.max(0.55, Math.min(2.1, cam.zoom * scale));
+      }
+
+      const dx = centerX - pinchRef.current.centerX;
+      const dy = centerY - pinchRef.current.centerY;
+      cam.x = Math.max(-760, Math.min(760, cam.x - dx / cam.zoom));
+      cam.y = Math.max(-100, Math.min(760, cam.y - dy / cam.zoom));
+
+      pinchRef.current = { dist, centerX, centerY };
+      hoverTileRef.current = null;
+      return;
+    }
+
     hoverTileRef.current = pickTileFromEvent(e.clientX, e.clientY);
     const p = pointerRef.current;
     if (!p.isDown) return;
 
     const dx = e.clientX - p.lastX;
     const dy = e.clientY - p.lastY;
-    if (Math.hypot(e.clientX - p.startX, e.clientY - p.startY) > 6) {
+    const dragThreshold = e.pointerType === 'touch' ? 10 : 6;
+    if (Math.hypot(e.clientX - p.startX, e.clientY - p.startY) > dragThreshold) {
       p.dragged = true;
     }
 
@@ -984,7 +1029,26 @@ export default function App() {
 
   const handlePointerUp = (e: React.PointerEvent<HTMLCanvasElement>) => {
     if (screenRef.current !== 'PLAYING') return;
+    activePointersRef.current.delete(e.pointerId);
     const p = pointerRef.current;
+
+    if (pinchRef.current) {
+      if (activePointersRef.current.size < 2) {
+        pinchRef.current = null;
+        if (activePointersRef.current.size === 1) {
+          const remaining = Array.from(activePointersRef.current.values())[0];
+          p.lastX = remaining.x;
+          p.lastY = remaining.y;
+          p.dragged = true;
+          p.mode = toolRef.current === 'select' ? 'pan' : 'none';
+        } else {
+          p.isDown = false;
+          p.mode = 'none';
+        }
+      }
+      return;
+    }
+
     if (!p.isDown) return;
 
     if (!p.dragged) {
@@ -1083,7 +1147,7 @@ export default function App() {
         }}
         onWheel={handleWheel}
         onContextMenu={(e) => e.preventDefault()}
-        className="block w-full h-full"
+        className="park-canvas block w-full h-full"
         style={{ cursor: canvasCursor }}
       />
 
@@ -1123,8 +1187,12 @@ export default function App() {
           />
 
           {/* Compact Special Event Notice (top-left, unobtrusive) */}
-          {hud.activeEvent && screen === 'PLAYING' && (
-            <div className="fixed top-[62px] left-2.5 z-10 max-w-[300px] pointer-events-none">
+          {hud.activeEvent && screen === 'PLAYING' && !hud.recentLevelUp && (
+            <div
+              className={`fixed top-[calc(3.75rem+env(safe-area-inset-top))] sm:top-[62px] left-[calc(0.5rem+env(safe-area-inset-left))] sm:left-2.5 z-10 max-w-[calc(100vw-1rem)] sm:max-w-[300px] pointer-events-none ${
+                hasInspectorOpen || rightDrawer !== 'none' ? 'hidden sm:block' : ''
+              }`}
+            >
               <div className="park-panel rounded-xl px-3 py-2 flex items-start gap-2 border-l-4 border-l-[#F59E0B]">
                 <Sparkles className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />
                 <div className="min-w-0">
@@ -1141,7 +1209,7 @@ export default function App() {
 
           {/* Non-blocking Level-Up Celebration Banner */}
           {hud.recentLevelUp && screen === 'PLAYING' && (
-            <div className="fixed top-[62px] left-1/2 -translate-x-1/2 z-30 w-[92vw] max-w-[440px] pointer-events-auto">
+            <div className="fixed top-[calc(3.75rem+env(safe-area-inset-top))] sm:top-[62px] left-1/2 -translate-x-1/2 z-30 w-[92vw] max-w-[440px] pointer-events-auto">
               <div className="park-panel rounded-2xl border-2 border-[#EAB308] bg-[#FFFBEB] px-4 py-3 flex items-start gap-3">
                 <div className="w-9 h-9 rounded-xl bg-[#F59E0B] text-[#FFFDF7] inline-flex items-center justify-center shrink-0 mt-0.5">
                   <Award className="w-5 h-5" />
@@ -1248,7 +1316,11 @@ export default function App() {
           )}
 
           {/* Compact Camera Zoom, Terrain Rotation & Center Controls */}
-          <div className="fixed left-2.5 bottom-[112px] z-20 flex flex-col gap-1 pointer-events-auto">
+          <div
+            className={`fixed left-[calc(0.5rem+env(safe-area-inset-left))] sm:left-2.5 bottom-[calc(8.25rem+env(safe-area-inset-bottom))] sm:bottom-[120px] z-20 flex flex-col gap-1 pointer-events-auto ${
+              hasInspectorOpen || rightDrawer !== 'none' ? 'hidden sm:flex' : ''
+            }`}
+          >
             <div className="park-panel rounded-xl p-1 flex flex-col gap-1">
               <button
                 type="button"
@@ -1302,6 +1374,23 @@ export default function App() {
             </div>
           </div>
 
+          {movingBuildingObj && screen === 'PLAYING' && !hasInspectorOpen && rightDrawer === 'none' && (
+            <div className="sm:hidden fixed bottom-[calc(8.25rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[calc(100vw-5.5rem)]">
+              <div className="park-panel rounded-xl px-3 py-1.5 flex items-center gap-2">
+                <span className="text-xs font-semibold text-[#2B2A27] truncate">
+                  Movendo {getBuildingName(movingBuildingObj.kind)}
+                </span>
+                <button
+                  type="button"
+                  onClick={cancelMoving}
+                  className="park-btn h-7 px-2 rounded-lg bg-[#FEE2E2] text-[#B91C1C] text-[11px] font-bold shrink-0 cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          )}
+
           {contextualBanner && (
             <div className="fixed bottom-[114px] left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden sm:block">
               <div className="park-panel rounded-xl px-3.5 py-1.5 text-xs font-semibold text-[#4A4740] whitespace-nowrap">
@@ -1319,6 +1408,7 @@ export default function App() {
             isMoving={Boolean(movingBuildingId)}
             pathStyle={pathStyle}
             placementRotation={placementRotation}
+            hiddenOnMobile={hasInspectorOpen || rightDrawer !== 'none'}
             onSelectCategory={handleSelectCategory}
             onSelectTool={setTool}
             onSelectPathStyle={handleSelectPathStyle}
@@ -1332,11 +1422,13 @@ export default function App() {
         <PauseModal
           activeSlot={hud.activeSlot}
           gameMode={hud.gameMode}
+          muted={muted}
           onResume={() => {
             sound.playClick();
             setScreenMode('PLAYING');
           }}
           onSave={handleManualSave}
+          onToggleMute={handleToggleMute}
           onNewPark={(mode) => handleStartNewSlot(hud.activeSlot, mode)}
           onBackToTitle={handleBackToTitle}
         />

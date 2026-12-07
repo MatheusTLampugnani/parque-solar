@@ -327,7 +327,7 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
 
   return (
     <div
-      className={`fixed bottom-[calc(0.5rem+env(safe-area-inset-bottom))] sm:bottom-2.5 left-2 right-2 sm:left-2.5 sm:right-2.5 z-20 ${
+      className={`fixed bottom-[calc(0.5rem+env(safe-area-inset-bottom))] sm:bottom-2.5 left-[calc(0.5rem+env(safe-area-inset-left))] right-[calc(0.5rem+env(safe-area-inset-right))] sm:left-2.5 sm:right-2.5 z-20 ${
         hiddenOnMobile ? 'hidden sm:flex' : 'flex'
       } flex-col items-center gap-1.5 pointer-events-none`}
     >

@@ -117,7 +117,7 @@ export const TopHud: React.FC<TopHudProps> = ({
 
   return (
     <>
-      <div className="fixed top-[calc(0.5rem+env(safe-area-inset-top))] sm:top-2.5 left-2 right-2 sm:left-2.5 sm:right-2.5 z-20 flex items-center justify-between gap-1.5 sm:gap-2 pointer-events-none">
+      <div className="fixed top-[calc(0.5rem+env(safe-area-inset-top))] sm:top-2.5 left-[calc(0.5rem+env(safe-area-inset-left))] right-[calc(0.5rem+env(safe-area-inset-right))] sm:left-2.5 sm:right-2.5 z-20 flex items-center justify-between gap-1.5 sm:gap-2 pointer-events-none">
         {/* Left Cluster: Core Park Metrics + Finance, Level, Missions, Entrance, Staff & Reviews */}
         <div className="park-panel rounded-xl px-1.5 sm:px-2 py-1 sm:py-1.5 flex items-center gap-1 sm:gap-2 pointer-events-auto min-h-[44px] flex-1 min-w-0 sm:flex-initial sm:max-w-[70vw] overflow-x-auto no-scrollbar touch-scroll-x">
           <button
