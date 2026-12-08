@@ -1,5 +1,5 @@
-import React from 'react';
-import { Lock, MousePointer2, Move, RotateCw, Trash2 } from 'lucide-react';
+import React, { useState } from 'react';
+import { ChevronDown, ChevronUp, Hammer, Lock, MousePointer2, Move, RotateCw, Trash2 } from 'lucide-react';
 import {
   ALL_RIDE_KINDS,
   ALL_SCENERY_KINDS,
@@ -125,6 +125,57 @@ const ToolGlyph: React.FC<{ kind: ToolId }> = ({ kind }) => {
           <line x1="13" y1="14" x2="13" y2="20" stroke="#8C6239" strokeWidth="1.6" />
           <line x1="18.5" y1="12" x2="18.5" y2="20" stroke="#8C6239" strokeWidth="1.6" />
           <circle cx="8" cy="7.5" r="2.3" fill="#E54D3C" />
+        </svg>
+      );
+    case 'mini_train':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <rect x="4" y="10" width="13" height="6" rx="1.5" fill="#DC2626" />
+          <rect x="13" y="7" width="4" height="4" rx="0.8" fill="#F59E0B" />
+          <rect x="6" y="6.5" width="2.5" height="3.5" fill="#334155" />
+          <circle cx="7" cy="4.5" r="1.4" fill="#94A3B8" />
+          <circle cx="7.5" cy="17.5" r="2" fill="#1E293B" />
+          <circle cx="13.5" cy="17.5" r="2" fill="#1E293B" />
+        </svg>
+      );
+    case 'wave_swinger':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <rect x="10.5" y="9" width="3" height="11" fill="#EA580C" />
+          <polygon points="12,3.5 21,9 3,9" fill="#F97316" />
+          <line x1="6" y1="9" x2="4.5" y2="15" stroke="#64748B" strokeWidth="1.3" />
+          <line x1="18" y1="9" x2="19.5" y2="15" stroke="#64748B" strokeWidth="1.3" />
+          <circle cx="4.5" cy="15.5" r="1.8" fill="#3B82F6" />
+          <circle cx="19.5" cy="15.5" r="1.8" fill="#10B981" />
+        </svg>
+      );
+    case 'haunted_house':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <polygon points="12,3 20,10 4,10" fill="#312E81" />
+          <rect x="5.5" y="10" width="13" height="9.5" rx="1" fill="#5B21B6" />
+          <rect x="8" y="12" width="2.6" height="3" fill="#A3E635" />
+          <rect x="13.4" y="12" width="2.6" height="3" fill="#A3E635" />
+          <path d="M10.5 19.5 V16.5 C10.5 15.5 13.5 15.5 13.5 16.5 V19.5 Z" fill="#1E1B4B" />
+        </svg>
+      );
+    case 'cinema_4d':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <path d="M4.5 13 C4.5 7, 19.5 7, 19.5 13 Z" fill="#0284C7" />
+          <rect x="4" y="13" width="16" height="6.5" rx="1.5" fill="#0F172A" />
+          <ellipse cx="12" cy="13" rx="8" ry="1.8" fill="#38BDF8" />
+          <text x="12" y="17.5" textAnchor="middle" fill="#FFFDF7" fontSize="5.5" fontWeight="700">4D</text>
+        </svg>
+      );
+    case 'water_splash':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <path d="M4 7 L14 16" stroke="#38BDF8" strokeWidth="3.5" strokeLinecap="round" />
+          <ellipse cx="11" cy="13" rx="3.5" ry="2" fill="#F59E0B" />
+          <path d="M3 18 Q7.5 15.5 12 18 Q16.5 20.5 21 18" fill="none" stroke="#0284C7" strokeWidth="2.4" strokeLinecap="round" />
+          <circle cx="17" cy="13" r="1.5" fill="#7DD3FC" />
+          <circle cx="19.5" cy="15" r="1.2" fill="#BAE6FD" />
         </svg>
       );
     case 'food_stall':
@@ -309,7 +360,15 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
   onRotatePlacement,
   onClickLockedItem,
 }) => {
-  const categoryItems = CATEGORY_LISTS[activeCategory];
+  const [collapsed, setCollapsed] = useState(false);
+  const [showFutureLocked, setShowFutureLocked] = useState(false);
+
+  const allCategoryItems = CATEGORY_LISTS[activeCategory];
+  const visibleCategoryItems =
+    isSandbox || showFutureLocked
+      ? allCategoryItems
+      : allCategoryItems.filter((k) => BUILDING_CATALOG[k].unlockLevel <= parkLevel + 1);
+  const hiddenFutureCount = allCategoryItems.length - visibleCategoryItems.length;
 
   const countUnlocked = (cat: ToolbarCategory) =>
     isSandbox
@@ -324,6 +383,26 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
       activeTool !== 'demolish');
 
   const rotLabels = ['Sul', 'Oeste', 'Norte', 'Leste'];
+
+  if (collapsed) {
+    return (
+      <div
+        className={`fixed bottom-[calc(0.5rem+env(safe-area-inset-bottom))] sm:bottom-2.5 left-1/2 -translate-x-1/2 z-20 ${
+          hiddenOnMobile ? 'hidden sm:flex' : 'flex'
+        } pointer-events-auto`}
+      >
+        <button
+          type="button"
+          onClick={() => setCollapsed(false)}
+          className="park-panel park-btn h-10 px-4 rounded-xl text-xs font-bold text-[#2B2A27] hover:bg-[#F5EFE2] inline-flex items-center gap-2 cursor-pointer"
+        >
+          <Hammer className="w-3.5 h-3.5 text-[#E54D3C]" />
+          <span>Construir</span>
+          <ChevronUp className="w-3.5 h-3.5 text-[#6E695E]" />
+        </button>
+      </div>
+    );
+  }
 
   return (
     <div
@@ -362,6 +441,15 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
               </button>
             );
           })}
+          <button
+            type="button"
+            onClick={() => setCollapsed(true)}
+            title="Recolher barra de construção"
+            aria-label="Recolher barra de construção"
+            className="park-btn h-8 sm:h-7 w-7 rounded-lg text-[#6E695E] hover:text-[#2B2A27] hover:bg-[#EFE9DA] inline-flex items-center justify-center cursor-pointer shrink-0"
+          >
+            <ChevronDown className="w-3.5 h-3.5" />
+          </button>
         </div>
 
         {activeTool === 'path' && (
@@ -432,7 +520,7 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
         <div className="w-px h-9 bg-[#E3DBC9] mx-0.5 shrink-0" aria-hidden="true" />
 
         {/* Active Category Items */}
-        {categoryItems.map((kind, idx) => {
+        {visibleCategoryItems.map((kind, idx) => {
           const def = BUILDING_CATALOG[kind];
           const isLocked = !isSandbox && def.unlockLevel > parkLevel;
           const hotkey = String(idx + 2);
@@ -461,6 +549,24 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
             />
           );
         })}
+
+        {!isSandbox && (hiddenFutureCount > 0 || showFutureLocked) && (
+          <button
+            type="button"
+            onClick={() => setShowFutureLocked((prev) => !prev)}
+            title={
+              showFutureLocked
+                ? 'Ocultar itens de níveis futuros'
+                : `Mostrar mais ${hiddenFutureCount} itens de níveis futuros`
+            }
+            className="park-btn flex flex-col items-center justify-center min-w-[52px] h-[58px] px-1.5 rounded-xl border border-dashed border-[#D7CEBC] hover:bg-[#F5EFE2] text-[#6E695E] cursor-pointer shrink-0"
+          >
+            <Lock className="w-3.5 h-3.5 text-[#8A8375]" />
+            <span className="text-[10px] font-bold mt-1 whitespace-nowrap">
+              {showFutureLocked ? 'Menos' : `+${hiddenFutureCount}`}
+            </span>
+          </button>
+        )}
 
         <div className="w-px h-9 bg-[#E3DBC9] mx-0.5 shrink-0" aria-hidden="true" />
 

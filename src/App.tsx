@@ -114,6 +114,7 @@ export default function App() {
   const [rightDrawer, setRightDrawer] = useState<RightDrawerKind>('none');
   const [muted, setMuted] = useState<boolean>(false);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
+  const [eventExpanded, setEventExpanded] = useState(false);
   const [saveSlots, setSaveSlots] = useState<SaveSlotSummary[]>(() => listSaveSlots());
   const [hud, setHud] = useState<HudSnapshot>(() => simRef.current!.getHudSnapshot());
 
@@ -1186,24 +1187,31 @@ export default function App() {
             }}
           />
 
-          {/* Compact Special Event Notice (top-left, unobtrusive) */}
+          {/* Compact Special Event Notice (top-left, collapsible) */}
           {hud.activeEvent && screen === 'PLAYING' && !hud.recentLevelUp && (
             <div
-              className={`fixed top-[calc(3.75rem+env(safe-area-inset-top))] sm:top-[62px] left-[calc(0.5rem+env(safe-area-inset-left))] sm:left-2.5 z-10 max-w-[calc(100vw-1rem)] sm:max-w-[300px] pointer-events-none ${
+              className={`fixed top-[calc(3.75rem+env(safe-area-inset-top))] sm:top-[62px] left-[calc(0.5rem+env(safe-area-inset-left))] sm:left-2.5 z-10 max-w-[calc(100vw-1rem)] sm:max-w-[300px] pointer-events-auto ${
                 hasInspectorOpen || rightDrawer !== 'none' ? 'hidden sm:block' : ''
               }`}
             >
-              <div className="park-panel rounded-xl px-3 py-2 flex items-start gap-2 border-l-4 border-l-[#F59E0B]">
-                <Sparkles className="w-4 h-4 text-[#D97706] shrink-0 mt-0.5" />
+              <button
+                type="button"
+                onClick={() => setEventExpanded((prev) => !prev)}
+                className="park-panel park-btn rounded-xl px-2.5 py-1.5 flex items-start gap-2 border-l-4 border-l-[#F59E0B] text-left cursor-pointer"
+                title="Toque para ver detalhes do evento"
+              >
+                <Sparkles className="w-3.5 h-3.5 text-[#D97706] shrink-0 mt-0.5" />
                 <div className="min-w-0">
                   <div className="text-xs font-bold text-[#2B2A27] leading-tight">
-                    Evento: {hud.activeEvent.title}
+                    {hud.activeEvent.title}
                   </div>
-                  <div className="text-[11px] text-[#5C574D] mt-0.5 leading-snug">
-                    {hud.activeEvent.description}
-                  </div>
+                  {eventExpanded && (
+                    <div className="text-[11px] text-[#5C574D] mt-0.5 leading-snug">
+                      {hud.activeEvent.description}
+                    </div>
+                  )}
                 </div>
-              </div>
+              </button>
             </div>
           )}
 
