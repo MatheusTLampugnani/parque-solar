@@ -178,6 +178,67 @@ const ToolGlyph: React.FC<{ kind: ToolId }> = ({ kind }) => {
           <circle cx="19.5" cy="15" r="1.2" fill="#BAE6FD" />
         </svg>
       );
+    case 'rainbow_slide':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <rect x="4" y="6" width="5" height="14" rx="1" fill="#EC4899" />
+          <path d="M9 7 L20 18" stroke="#EF4444" strokeWidth="2.4" strokeLinecap="round" />
+          <path d="M9 10 L18 19" stroke="#F59E0B" strokeWidth="2.4" strokeLinecap="round" />
+          <path d="M9 13 L16 20" stroke="#3B82F6" strokeWidth="2.4" strokeLinecap="round" />
+        </svg>
+      );
+    case 'mirror_maze':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <polygon points="12,3.5 21,11 3,11" fill="#E11D48" />
+          <polygon points="12,3.5 15.5,11 8.5,11" fill="#FFFDF7" />
+          <rect x="5" y="11" width="14" height="8.5" rx="1" fill="#FDA4AF" />
+          <circle cx="12" cy="3.5" r="1.3" fill="#FACC15" />
+        </svg>
+      );
+    case 'samba_disc':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <ellipse cx="12" cy="14" rx="8.5" ry="4" fill="#9333EA" stroke="#FACC15" strokeWidth="1.5" />
+          <ellipse cx="12" cy="12.5" rx="3.2" ry="1.4" fill="#FFFDF7" />
+          <circle cx="7" cy="13" r="1.3" fill="#38BDF8" />
+          <circle cx="17" cy="13" r="1.3" fill="#F472B6" />
+        </svg>
+      );
+    case 'panoramic_tower':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <rect x="10.8" y="4" width="2.4" height="16" fill="#0D9488" />
+          <ellipse cx="12" cy="11" rx="6.5" ry="2.6" fill="#14B8A6" stroke="#99F6E4" strokeWidth="1.2" />
+          <circle cx="12" cy="4" r="1.8" fill="#FACC15" />
+        </svg>
+      );
+    case 'kamikaze':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <path d="M6 20 L12 8 L18 20" fill="none" stroke="#475569" strokeWidth="2" strokeLinecap="round" />
+          <line x1="6" y1="6" x2="18" y2="14" stroke="#E11D48" strokeWidth="2.2" strokeLinecap="round" />
+          <line x1="18" y1="6" x2="6" y2="14" stroke="#2563EB" strokeWidth="2.2" strokeLinecap="round" />
+          <circle cx="12" cy="9" r="1.8" fill="#FACC15" />
+        </svg>
+      );
+    case 'space_simulator':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <ellipse cx="12" cy="13" rx="8" ry="4.5" fill="#CBD5E1" stroke="#4F46E5" strokeWidth="1.5" />
+          <ellipse cx="14" cy="12" rx="3.5" ry="1.8" fill="#38BDF8" />
+          <circle cx="5.5" cy="14" r="1.8" fill="#6366F1" />
+        </svg>
+      );
+    case 'mega_looping':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <path d="M3 18 H21" stroke="#E11D48" strokeWidth="2.4" strokeLinecap="round" />
+          <circle cx="12" cy="11" r="6" fill="none" stroke="#F43F5E" strokeWidth="2.6" />
+          <circle cx="12" cy="11" r="6" fill="none" stroke="#FACC15" strokeWidth="1" strokeDasharray="3 3" />
+          <circle cx="12" cy="5" r="2" fill="#FACC15" />
+        </svg>
+      );
     case 'food_stall':
       return (
         <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
@@ -327,6 +388,68 @@ const ToolGlyph: React.FC<{ kind: ToolId }> = ({ kind }) => {
         <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
           <rect x="6.5" y="16.5" width="11" height="4" rx="1" fill="#CBD5E1" stroke="#64748B" strokeWidth="1.1" />
           <path d="M12 4.5 L13.8 8.5 L18 9 L14.8 11.8 L15.7 16 L12 13.8 L8.3 16 L9.2 11.8 L6 9 L10.2 8.5 Z" fill="#F59E0B" stroke="#B45309" strokeWidth="1" />
+        </svg>
+      );
+    case 'park_map':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <rect x="10.8" y="13" width="2.4" height="7" fill="#475569" />
+          <rect x="5" y="5" width="14" height="9" rx="1.8" fill="#0EA5E9" stroke="#FFFDF7" strokeWidth="1.2" />
+          <rect x="7.5" y="7.5" width="3.5" height="3.5" fill="#FACC15" />
+          <rect x="13" y="7.5" width="3.5" height="3.5" fill="#34D399" />
+        </svg>
+      );
+    case 'cherry_tree':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <rect x="10.4" y="13.5" width="3.2" height="7" rx="1" fill="#7C4D2B" />
+          <circle cx="12" cy="9.5" r="5.5" fill="#F472B6" />
+          <circle cx="8.5" cy="11" r="3.4" fill="#EC4899" />
+          <circle cx="15.5" cy="11" r="3.4" fill="#EC4899" />
+          <circle cx="11" cy="7.5" r="2" fill="#FBCFE8" />
+        </svg>
+      );
+    case 'koi_pond':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <ellipse cx="12" cy="14" rx="8.5" ry="4.8" fill="#0284C7" stroke="#94A3B8" strokeWidth="1.6" />
+          <ellipse cx="10.5" cy="13.5" rx="4.5" ry="2.2" fill="#38BDF8" />
+          <circle cx="15" cy="14.5" r="1.6" fill="#22C55E" />
+        </svg>
+      );
+    case 'festival_banners':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <rect x="4.5" y="6" width="2" height="14" fill="#78716C" />
+          <rect x="17.5" y="6" width="2" height="14" fill="#78716C" />
+          <path d="M5.5 7 Q12 11 18.5 7" fill="none" stroke="#334155" strokeWidth="1.2" />
+          <polygon points="7.5,8 10,8.5 8.5,12" fill="#EF4444" />
+          <polygon points="11,8.8 13,8.8 12,12.5" fill="#FACC15" />
+          <polygon points="14,8.5 16.5,8 15.5,12" fill="#38BDF8" />
+        </svg>
+      );
+    case 'garden_gazebo':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <polygon points="12,4 21,10.5 3,10.5" fill="#D97706" />
+          <line x1="6.5" y1="10.5" x2="6.5" y2="18" stroke="#94A3B8" strokeWidth="1.8" />
+          <line x1="17.5" y1="10.5" x2="17.5" y2="18" stroke="#94A3B8" strokeWidth="1.8" />
+          <rect x="4.5" y="17.5" width="15" height="2.8" rx="1" fill="#CBD5E1" />
+        </svg>
+      );
+    case 'sun_obelisk':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <polygon points="12,3.5 14.5,17 9.5,17" fill="#FDE68A" stroke="#D97706" strokeWidth="1.2" />
+          <rect x="7.5" y="17" width="9" height="3.2" rx="0.8" fill="#CBD5E1" />
+        </svg>
+      );
+    case 'light_fountain':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <polygon points="12,17 5,5 19,5" fill="#A855F7" opacity="0.55" />
+          <polygon points="12,17 8,4 16,4" fill="#38BDF8" opacity="0.65" />
+          <rect x="7" y="16.5" width="10" height="3.5" rx="1" fill="#1E293B" />
         </svg>
       );
   }
