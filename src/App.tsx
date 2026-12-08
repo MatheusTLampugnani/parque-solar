@@ -245,13 +245,14 @@ export default function App() {
   }, []);
 
   const centerCamera = useCallback((resetRotation = false) => {
+    const isShortLandscape = window.innerWidth > window.innerHeight && window.innerHeight <= 540;
     const isSmall = window.innerWidth < 1100 || window.innerHeight < 760;
     const rot: CameraRotation = resetRotation ? 0 : cameraRef.current.rotation;
     const focus = gridToWorld(9, 11.2, 0, rot);
     cameraRef.current = {
       x: focus.x,
       y: focus.y,
-      zoom: isSmall ? 0.92 : 1.08,
+      zoom: isShortLandscape ? 0.78 : isSmall ? 0.92 : 1.08,
       rotation: rot,
     };
   }, []);
@@ -489,10 +490,18 @@ export default function App() {
     let hudAccum = 0;
     let clockSec = 0;
 
+    let lastCanvasW = 0;
+    let lastCanvasH = 0;
+    let lastDpr = 1;
+
     const resizeCanvas = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 2);
       const w = window.innerWidth;
       const h = window.innerHeight;
+      if (w === lastCanvasW && h === lastCanvasH && dpr === lastDpr) return;
+      lastCanvasW = w;
+      lastCanvasH = h;
+      lastDpr = dpr;
       canvas.width = Math.floor(w * dpr);
       canvas.height = Math.floor(h * dpr);
       canvas.style.width = `${w}px`;
@@ -502,8 +511,11 @@ export default function App() {
 
     resizeCanvas();
     window.addEventListener('resize', resizeCanvas);
+    window.addEventListener('orientationchange', resizeCanvas);
+    window.visualViewport?.addEventListener('resize', resizeCanvas);
 
     const frame = (now: number) => {
+      resizeCanvas();
       const rawDt = (now - lastTs) / 1000;
       lastTs = now;
       const dt = Math.min(Math.max(rawDt, 0), 0.05);
@@ -516,9 +528,12 @@ export default function App() {
       if (mode === 'TITLE_MENU') {
         cam.rotation = 0;
         const center = gridToWorld(8.6, 9.6, 0, 0);
-        const isNarrow = window.innerWidth < 900;
-        cam.zoom = isNarrow ? 0.85 : 1.06;
-        cam.x = center.x - (isNarrow ? 0 : 120) + Math.sin(clockSec * 0.25) * 32;
+        const isLandscape = window.innerWidth > window.innerHeight;
+        const isShortLandscape = isLandscape && window.innerHeight <= 540;
+        const isPortraitNarrow = !isLandscape && window.innerWidth < 900;
+        cam.zoom = isShortLandscape ? 0.74 : isPortraitNarrow ? 0.85 : 1.06;
+        const xShift = isPortraitNarrow ? 0 : isShortLandscape ? 125 : 120;
+        cam.x = center.x - xShift + Math.sin(clockSec * 0.25) * 32;
         cam.y = center.y + Math.cos(clockSec * 0.2) * 18;
         sim.step(dt);
       } else if (mode === 'PLAYING') {
@@ -565,6 +580,8 @@ export default function App() {
     return () => {
       window.cancelAnimationFrame(rafId);
       window.removeEventListener('resize', resizeCanvas);
+      window.removeEventListener('orientationchange', resizeCanvas);
+      window.visualViewport?.removeEventListener('resize', resizeCanvas);
     };
   }, []);
 
@@ -1190,23 +1207,23 @@ export default function App() {
           {/* Compact Special Event Notice (top-left, collapsible) */}
           {hud.activeEvent && screen === 'PLAYING' && !hud.recentLevelUp && (
             <div
-              className={`fixed top-[calc(3.75rem+env(safe-area-inset-top))] sm:top-[62px] left-[calc(0.5rem+env(safe-area-inset-left))] sm:left-2.5 z-10 max-w-[calc(100vw-1rem)] sm:max-w-[300px] pointer-events-auto ${
-                hasInspectorOpen || rightDrawer !== 'none' ? 'hidden sm:block' : ''
+              className={`fixed top-[max(3.75rem,calc(env(safe-area-inset-top)+3.25rem))] sm:top-[max(3.875rem,calc(env(safe-area-inset-top)+3.25rem))] landscape-short:top-[max(2.75rem,calc(env(safe-area-inset-top)+2.4rem))] left-[max(0.5rem,env(safe-area-inset-left))] sm:left-[max(0.625rem,env(safe-area-inset-left))] landscape-short:left-[max(3.1rem,calc(env(safe-area-inset-left)+2.75rem))] z-10 max-w-[calc(100vw-1rem)] sm:max-w-[300px] landscape-short:max-w-[240px] pointer-events-auto ${
+                hasInspectorOpen || rightDrawer !== 'none' ? 'hidden sm:block landscape-short:block' : ''
               }`}
             >
               <button
                 type="button"
                 onClick={() => setEventExpanded((prev) => !prev)}
-                className="park-panel park-btn rounded-xl px-2.5 py-1.5 flex items-start gap-2 border-l-4 border-l-[#F59E0B] text-left cursor-pointer"
+                className="park-panel park-btn rounded-xl landscape-short:rounded-lg px-2.5 py-1.5 flex items-start gap-2 border-l-4 border-l-[#F59E0B] text-left cursor-pointer"
                 title="Toque para ver detalhes do evento"
               >
                 <Sparkles className="w-3.5 h-3.5 text-[#D97706] shrink-0 mt-0.5" />
                 <div className="min-w-0">
-                  <div className="text-xs font-bold text-[#2B2A27] leading-tight">
+                  <div className="text-xs landscape-short:text-[11px] font-bold text-[#2B2A27] leading-tight">
                     {hud.activeEvent.title}
                   </div>
                   {eventExpanded && (
-                    <div className="text-[11px] text-[#5C574D] mt-0.5 leading-snug">
+                    <div className="text-[11px] landscape-short:text-[10px] text-[#5C574D] mt-0.5 leading-snug">
                       {hud.activeEvent.description}
                     </div>
                   )}
@@ -1217,8 +1234,8 @@ export default function App() {
 
           {/* Non-blocking Level-Up Celebration Banner */}
           {hud.recentLevelUp && screen === 'PLAYING' && (
-            <div className="fixed top-[calc(3.75rem+env(safe-area-inset-top))] sm:top-[62px] left-1/2 -translate-x-1/2 z-30 w-[92vw] max-w-[440px] pointer-events-auto">
-              <div className="park-panel rounded-2xl border-2 border-[#EAB308] bg-[#FFFBEB] px-4 py-3 flex items-start gap-3">
+            <div className="fixed top-[max(3.75rem,calc(env(safe-area-inset-top)+3.25rem))] sm:top-[max(3.875rem,calc(env(safe-area-inset-top)+3.25rem))] landscape-short:top-[max(2.75rem,calc(env(safe-area-inset-top)+2.4rem))] left-1/2 -translate-x-1/2 z-30 w-[92vw] max-w-[440px] landscape-short:max-w-[380px] pointer-events-auto">
+              <div className="park-panel rounded-2xl landscape-short:rounded-xl border-2 border-[#EAB308] bg-[#FFFBEB] px-4 py-3 landscape-short:px-3 landscape-short:py-2 flex items-start gap-3 landscape-short:gap-2">
                 <div className="w-9 h-9 rounded-xl bg-[#F59E0B] text-[#FFFDF7] inline-flex items-center justify-center shrink-0 mt-0.5">
                   <Award className="w-5 h-5" />
                 </div>
@@ -1325,47 +1342,47 @@ export default function App() {
 
           {/* Compact Camera Zoom, Terrain Rotation & Center Controls */}
           <div
-            className={`fixed left-[calc(0.5rem+env(safe-area-inset-left))] sm:left-2.5 bottom-[calc(8.25rem+env(safe-area-inset-bottom))] sm:bottom-[120px] z-20 flex flex-col gap-1 pointer-events-auto ${
-              hasInspectorOpen || rightDrawer !== 'none' ? 'hidden sm:flex' : ''
+            className={`fixed left-[max(0.5rem,env(safe-area-inset-left))] sm:left-[max(0.625rem,env(safe-area-inset-left))] bottom-[max(8.25rem,calc(env(safe-area-inset-bottom)+7.75rem))] sm:bottom-[120px] landscape-short:top-[44%] landscape-short:-translate-y-1/2 landscape-short:bottom-auto z-20 flex flex-col gap-1 pointer-events-auto ${
+              hasInspectorOpen || rightDrawer !== 'none' ? 'hidden sm:flex landscape-short:flex' : ''
             }`}
           >
-            <div className="park-panel rounded-xl p-1 flex flex-col gap-1">
+            <div className="park-panel rounded-xl landscape-short:rounded-lg p-1 landscape-short:p-0.5 flex flex-col gap-1 landscape-short:gap-0.5">
               <button
                 type="button"
                 onClick={() => rotateTerrain(-1)}
                 title="Girar terreno para esquerda (,)"
                 aria-label="Girar terreno para esquerda"
-                className="park-btn h-9 w-9 rounded-lg hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
+                className="park-btn h-9 w-9 landscape-short:h-7 landscape-short:w-7 rounded-lg landscape-short:rounded-md hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
               >
-                <RotateCcw className="w-4 h-4" />
+                <RotateCcw className="w-4 h-4 landscape-short:w-3.5 landscape-short:h-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => rotateTerrain(1)}
                 title="Girar terreno para direita (.)"
                 aria-label="Girar terreno para direita"
-                className="park-btn h-9 w-9 rounded-lg hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
+                className="park-btn h-9 w-9 landscape-short:h-7 landscape-short:w-7 rounded-lg landscape-short:rounded-md hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
               >
-                <RotateCw className="w-4 h-4" />
+                <RotateCw className="w-4 h-4 landscape-short:w-3.5 landscape-short:h-3.5" />
               </button>
-              <div className="h-px bg-[#E3DBC9] mx-1" aria-hidden="true" />
+              <div className="h-px bg-[#E3DBC9] mx-1 landscape-short:mx-0.5" aria-hidden="true" />
               <button
                 type="button"
                 onClick={() => adjustZoom(0.18)}
                 title="Aproximar (+)"
                 aria-label="Aproximar"
-                className="park-btn h-9 w-9 rounded-lg hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
+                className="park-btn h-9 w-9 landscape-short:h-7 landscape-short:w-7 rounded-lg landscape-short:rounded-md hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
               >
-                <Plus className="w-4 h-4" />
+                <Plus className="w-4 h-4 landscape-short:w-3.5 landscape-short:h-3.5" />
               </button>
               <button
                 type="button"
                 onClick={() => adjustZoom(-0.18)}
                 title="Afastar (-)"
                 aria-label="Afastar"
-                className="park-btn h-9 w-9 rounded-lg hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
+                className="park-btn h-9 w-9 landscape-short:h-7 landscape-short:w-7 rounded-lg landscape-short:rounded-md hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
               >
-                <Minus className="w-4 h-4" />
+                <Minus className="w-4 h-4 landscape-short:w-3.5 landscape-short:h-3.5" />
               </button>
               <button
                 type="button"
@@ -1375,15 +1392,15 @@ export default function App() {
                 }}
                 title="Centralizar câmera (C)"
                 aria-label="Centralizar câmera"
-                className="park-btn h-9 w-9 rounded-lg hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
+                className="park-btn h-9 w-9 landscape-short:h-7 landscape-short:w-7 rounded-lg landscape-short:rounded-md hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
               >
-                <Crosshair className="w-4 h-4" />
+                <Crosshair className="w-4 h-4 landscape-short:w-3.5 landscape-short:h-3.5" />
               </button>
             </div>
           </div>
 
           {movingBuildingObj && screen === 'PLAYING' && !hasInspectorOpen && rightDrawer === 'none' && (
-            <div className="sm:hidden fixed bottom-[calc(8.25rem+env(safe-area-inset-bottom))] left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[calc(100vw-5.5rem)]">
+            <div className="sm:hidden landscape-short:block fixed bottom-[max(8.25rem,calc(env(safe-area-inset-bottom)+7.75rem))] landscape-short:bottom-[max(5.8rem,calc(env(safe-area-inset-bottom)+5.4rem))] left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[calc(100vw-5.5rem)]">
               <div className="park-panel rounded-xl px-3 py-1.5 flex items-center gap-2">
                 <span className="text-xs font-semibold text-[#2B2A27] truncate">
                   Movendo {getBuildingName(movingBuildingObj.kind)}
@@ -1400,7 +1417,7 @@ export default function App() {
           )}
 
           {contextualBanner && (
-            <div className="fixed bottom-[114px] left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden sm:block">
+            <div className="fixed bottom-[120px] left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden sm:block landscape-short:hidden">
               <div className="park-panel rounded-xl px-3.5 py-1.5 text-xs font-semibold text-[#4A4740] whitespace-nowrap">
                 {contextualBanner}
               </div>

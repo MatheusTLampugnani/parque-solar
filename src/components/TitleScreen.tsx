@@ -22,14 +22,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const activeSummary = slots.find((s) => s.slot === selectedSlot) ?? slots[0];
 
   return (
-    <div className="fixed inset-0 z-30 flex items-start sm:items-center overflow-y-auto touch-scroll-y pointer-events-auto sm:pointer-events-none">
-      {/* Measured directional scrim on desktop + readable full scrim on mobile */}
+    <div className="fixed inset-0 z-30 flex items-start overflow-y-auto touch-scroll-y pointer-events-auto sm:pointer-events-none landscape-short:pointer-events-auto">
+      {/* Measured directional scrim on desktop & landscape + readable full scrim on portrait mobile */}
       <div
-        className="fixed inset-0 pointer-events-none sm:hidden bg-[#F7FBFD]/88"
+        className="fixed inset-0 pointer-events-none sm:hidden landscape-short:hidden bg-[#F7FBFD]/88"
         aria-hidden="true"
       />
       <div
-        className="fixed inset-0 pointer-events-none hidden sm:block"
+        className="fixed inset-0 pointer-events-none hidden sm:block landscape-short:block"
         style={{
           background:
             'linear-gradient(95deg, rgba(247, 251, 253, 0.95) 0%, rgba(247, 251, 253, 0.88) 38%, rgba(247, 251, 253, 0.22) 66%, rgba(247, 251, 253, 0) 100%)',
@@ -37,12 +37,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         aria-hidden="true"
       />
 
-      <div className="relative z-10 w-full max-w-[520px] px-5 sm:px-11 pt-[calc(1.25rem+env(safe-area-inset-top))] pb-[calc(1.5rem+env(safe-area-inset-bottom))] sm:py-6 flex flex-col items-start gap-4 sm:gap-5 pointer-events-auto">
+      <div className="relative z-10 my-auto w-full max-w-[520px] landscape-short:max-w-[460px] pl-[max(1.25rem,env(safe-area-inset-left))] pr-[max(1.25rem,env(safe-area-inset-right))] sm:pl-[max(2.75rem,env(safe-area-inset-left))] sm:pr-[max(2.75rem,env(safe-area-inset-right))] landscape-short:pl-[max(1.25rem,calc(env(safe-area-inset-left)+0.5rem))] landscape-short:pr-4 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] sm:py-[max(1.5rem,env(safe-area-inset-top))] landscape-short:pt-[max(0.625rem,env(safe-area-inset-top))] landscape-short:pb-[max(0.625rem,env(safe-area-inset-bottom))] flex flex-col items-start gap-4 sm:gap-5 landscape-short:gap-2 pointer-events-auto">
         {/* Bespoke inline SVG Title Lockup */}
-        <div className="flex flex-col items-start gap-2 sm:gap-2.5">
+        <div className="flex flex-col landscape-short:flex-row items-start landscape-short:items-center gap-2 sm:gap-2.5 landscape-short:gap-3 w-full">
           <svg
             viewBox="0 0 360 92"
-            className="w-56 sm:w-82 h-auto overflow-visible"
+            className="w-56 sm:w-82 landscape-short:w-36 h-auto shrink-0 overflow-visible"
             aria-label="Parque Solar"
             role="img"
           >
@@ -91,15 +91,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             </text>
           </svg>
 
-          <p className="text-[13.5px] sm:text-[14.5px] leading-relaxed text-[#4A4740] max-w-md">
+          <p className="text-[13.5px] sm:text-[14.5px] landscape-short:text-[11px] leading-relaxed landscape-short:leading-tight text-[#4A4740] max-w-md landscape-short:max-w-none">
             Construa atrações, expanda terrenos, cumpra missões e transforme o parque dia e noite.
           </p>
         </div>
 
         {/* 3 Save Slots Selector */}
-        <div className="w-full space-y-2">
-          <div className="text-xs font-bold text-[#5C574D]">Escolha um espaço de parque</div>
-          <div className="flex flex-col gap-2">
+        <div className="w-full space-y-2 landscape-short:space-y-1">
+          <div className="text-xs landscape-short:text-[11px] font-bold text-[#5C574D]">Escolha um espaço de parque</div>
+          <div className="flex flex-col gap-2 landscape-short:gap-1.5">
             {slots.map((s) => {
               const isSelected = s.slot === selectedSlot;
               const isDeleting = confirmDeleteSlot === s.slot;
@@ -119,7 +119,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       setConfirmDeleteSlot(null);
                     }
                   }}
-                  className={`rounded-xl px-3.5 py-2.5 min-h-[56px] border-2 transition-colors cursor-pointer flex items-center justify-between gap-2 ${
+                  className={`rounded-xl landscape-short:rounded-lg px-3.5 py-2.5 landscape-short:px-2.5 landscape-short:py-1.5 min-h-[56px] landscape-short:min-h-[38px] border-2 transition-colors cursor-pointer flex items-center justify-between gap-2 ${
                     isSelected
                       ? 'bg-[#FFFDF7] border-[#E54D3C] shadow-[0_3px_0_rgba(229,77,60,0.18)]'
                       : 'bg-[#FFFDF7]/92 border-[#DED5C3] hover:border-[#C5B9A2]'
@@ -127,22 +127,22 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
-                      <span className="font-display font-bold text-sm text-[#2B2A27]">
+                      <span className="font-display font-bold text-sm landscape-short:text-xs text-[#2B2A27]">
                         Espaço {s.slot}
                       </span>
                       {s.exists && (
-                        <span className="text-[11px] font-semibold text-[#6E695E]">
+                        <span className="text-[11px] landscape-short:text-[10px] font-semibold text-[#6E695E]">
                           · {s.mode === 'sandbox' ? 'Modo Livre' : 'Carreira'}
                         </span>
                       )}
                     </div>
                     {s.exists ? (
-                      <div className="text-xs text-[#5C574D] mt-0.5 font-mono-num truncate">
+                      <div className="text-xs landscape-short:text-[10.5px] text-[#5C574D] mt-0.5 landscape-short:mt-0 font-mono-num truncate">
                         Dia {s.day} · Nv.{s.parkLevel} · R$ {s.money.toLocaleString('pt-BR')} ·{' '}
                         {s.buildingCount} obras
                       </div>
                     ) : (
-                      <div className="text-xs text-[#8A8375] mt-0.5">Terreno vazio</div>
+                      <div className="text-xs landscape-short:text-[10.5px] text-[#8A8375] mt-0.5 landscape-short:mt-0">Terreno vazio</div>
                     )}
                   </div>
 
@@ -156,14 +156,14 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                               onDeleteSlot(s.slot);
                               setConfirmDeleteSlot(null);
                             }}
-                            className="park-btn h-9 sm:h-7 px-2.5 sm:px-2 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs sm:text-[11px] font-bold cursor-pointer"
+                            className="park-btn h-9 sm:h-7 landscape-short:h-6 px-2.5 sm:px-2 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs sm:text-[11px] landscape-short:text-[10px] font-bold cursor-pointer"
                           >
                             Apagar
                           </button>
                           <button
                             type="button"
                             onClick={() => setConfirmDeleteSlot(null)}
-                            className="park-btn h-9 sm:h-7 px-2.5 sm:px-2 rounded-lg bg-[#EFE9DA] text-[#2B2A27] text-xs sm:text-[11px] font-semibold cursor-pointer"
+                            className="park-btn h-9 sm:h-7 landscape-short:h-6 px-2.5 sm:px-2 rounded-lg bg-[#EFE9DA] text-[#2B2A27] text-xs sm:text-[11px] landscape-short:text-[10px] font-semibold cursor-pointer"
                           >
                             Não
                           </button>
@@ -174,7 +174,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                           onClick={() => setConfirmDeleteSlot(s.slot)}
                           title="Apagar espaço salvo"
                           aria-label={`Apagar espaço ${s.slot}`}
-                          className="park-btn h-10 w-10 sm:h-8 sm:w-8 rounded-lg hover:bg-[#FEE2E2] text-[#8A8375] hover:text-[#DC2626] inline-flex items-center justify-center cursor-pointer"
+                          className="park-btn h-10 w-10 sm:h-8 sm:w-8 landscape-short:h-7 landscape-short:w-7 rounded-lg hover:bg-[#FEE2E2] text-[#8A8375] hover:text-[#DC2626] inline-flex items-center justify-center cursor-pointer"
                         >
                           <Trash2 className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
                         </button>
@@ -188,22 +188,22 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
 
         {/* Primary CTA row for selected slot */}
-        <div className="w-full sm:w-auto flex flex-col sm:flex-row sm:flex-wrap items-stretch sm:items-center gap-2.5 pt-0.5">
+        <div className="w-full sm:w-auto flex flex-col sm:flex-row sm:flex-wrap landscape-short:flex-row landscape-short:flex-wrap items-stretch sm:items-center landscape-short:items-center gap-2.5 landscape-short:gap-1.5 pt-0.5 landscape-short:pt-0">
           {activeSummary?.exists ? (
             <>
               <button
                 type="button"
                 onClick={() => onContinueSlot(selectedSlot)}
-                className="park-btn w-full sm:w-auto justify-center inline-flex items-center gap-2.5 px-6 min-h-[48px] py-3 rounded-xl bg-[#E54D3C] hover:bg-[#D13F2F] text-[#FFFDF7] font-display font-semibold text-base shadow-[0_4px_0_#A62D20] cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2B2A27]"
+                className="park-btn w-full sm:w-auto landscape-short:w-auto justify-center inline-flex items-center gap-2.5 landscape-short:gap-1.5 px-6 landscape-short:px-3.5 min-h-[48px] landscape-short:min-h-[34px] py-3 landscape-short:py-1.5 rounded-xl landscape-short:rounded-lg bg-[#E54D3C] hover:bg-[#D13F2F] text-[#FFFDF7] font-display font-semibold text-base landscape-short:text-xs shadow-[0_4px_0_#A62D20] landscape-short:shadow-[0_2px_0_#A62D20] cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2B2A27]"
               >
-                <Play className="w-4.5 h-4.5 fill-current" />
+                <Play className="w-4.5 h-4.5 landscape-short:w-3.5 landscape-short:h-3.5 fill-current" />
                 Continuar Espaço {selectedSlot}
               </button>
-              <div className="grid grid-cols-2 sm:flex gap-2">
+              <div className="grid grid-cols-2 sm:flex landscape-short:flex gap-2 landscape-short:gap-1.5">
                 <button
                   type="button"
                   onClick={() => onNewSlot(selectedSlot, 'career')}
-                  className="park-btn justify-center inline-flex items-center gap-1.5 px-3.5 min-h-[44px] py-2.5 sm:py-3 rounded-xl bg-[#FFFDF7] hover:bg-[#F5EFE2] text-[#2B2A27] border-2 border-[#D7CEBC] font-semibold text-xs shadow-[0_3px_0_rgba(43,42,39,0.1)] cursor-pointer whitespace-nowrap shrink-0"
+                  className="park-btn justify-center inline-flex items-center gap-1.5 px-3.5 landscape-short:px-2.5 min-h-[44px] landscape-short:min-h-[34px] py-2.5 sm:py-3 landscape-short:py-1.5 rounded-xl landscape-short:rounded-lg bg-[#FFFDF7] hover:bg-[#F5EFE2] text-[#2B2A27] border-2 border-[#D7CEBC] font-semibold text-xs landscape-short:text-[11px] shadow-[0_3px_0_rgba(43,42,39,0.1)] landscape-short:shadow-[0_2px_0_rgba(43,42,39,0.1)] cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Compass className="w-3.5 h-3.5 text-[#D97706]" />
                   Reiniciar Carreira
@@ -211,7 +211,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                 <button
                   type="button"
                   onClick={() => onNewSlot(selectedSlot, 'sandbox')}
-                  className="park-btn justify-center inline-flex items-center gap-1.5 px-3.5 min-h-[44px] py-2.5 sm:py-3 rounded-xl bg-[#FFFDF7] hover:bg-[#F5EFE2] text-[#2B2A27] border-2 border-[#D7CEBC] font-semibold text-xs shadow-[0_3px_0_rgba(43,42,39,0.1)] cursor-pointer whitespace-nowrap shrink-0"
+                  className="park-btn justify-center inline-flex items-center gap-1.5 px-3.5 landscape-short:px-2.5 min-h-[44px] landscape-short:min-h-[34px] py-2.5 sm:py-3 landscape-short:py-1.5 rounded-xl landscape-short:rounded-lg bg-[#FFFDF7] hover:bg-[#F5EFE2] text-[#2B2A27] border-2 border-[#D7CEBC] font-semibold text-xs landscape-short:text-[11px] shadow-[0_3px_0_rgba(43,42,39,0.1)] landscape-short:shadow-[0_2px_0_rgba(43,42,39,0.1)] cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
                   Reiniciar Livre
@@ -219,22 +219,22 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </div>
             </>
           ) : (
-            <div className="grid grid-cols-1 sm:flex gap-2.5 w-full sm:w-auto">
+            <div className="grid grid-cols-1 sm:flex landscape-short:flex gap-2.5 landscape-short:gap-1.5 w-full sm:w-auto landscape-short:w-auto">
               <button
                 type="button"
                 onClick={() => onNewSlot(selectedSlot, 'career')}
-                className="park-btn justify-center inline-flex items-center gap-2 px-6 min-h-[48px] py-3 rounded-xl bg-[#E54D3C] hover:bg-[#D13F2F] text-[#FFFDF7] font-display font-semibold text-base shadow-[0_4px_0_#A62D20] cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2B2A27]"
+                className="park-btn justify-center inline-flex items-center gap-2 landscape-short:gap-1.5 px-6 landscape-short:px-4 min-h-[48px] landscape-short:min-h-[34px] py-3 landscape-short:py-1.5 rounded-xl landscape-short:rounded-lg bg-[#E54D3C] hover:bg-[#D13F2F] text-[#FFFDF7] font-display font-semibold text-base landscape-short:text-xs shadow-[0_4px_0_#A62D20] landscape-short:shadow-[0_2px_0_#A62D20] cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2B2A27]"
               >
-                <Play className="w-4.5 h-4.5 fill-current" />
+                <Play className="w-4.5 h-4.5 landscape-short:w-3.5 landscape-short:h-3.5 fill-current" />
                 Modo Carreira
               </button>
               <button
                 type="button"
                 onClick={() => onNewSlot(selectedSlot, 'sandbox')}
                 title="R$ 50.000, tudo desbloqueado e todo o terreno liberado"
-                className="park-btn justify-center inline-flex items-center gap-2 px-5 min-h-[48px] py-3 rounded-xl bg-[#FFFDF7] hover:bg-[#F5EFE2] text-[#2B2A27] border-2 border-[#D7CEBC] font-display font-semibold text-base shadow-[0_3px_0_rgba(43,42,39,0.12)] cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2B2A27]"
+                className="park-btn justify-center inline-flex items-center gap-2 landscape-short:gap-1.5 px-5 landscape-short:px-3.5 min-h-[48px] landscape-short:min-h-[34px] py-3 landscape-short:py-1.5 rounded-xl landscape-short:rounded-lg bg-[#FFFDF7] hover:bg-[#F5EFE2] text-[#2B2A27] border-2 border-[#D7CEBC] font-display font-semibold text-base landscape-short:text-xs shadow-[0_3px_0_rgba(43,42,39,0.12)] landscape-short:shadow-[0_2px_0_rgba(43,42,39,0.12)] cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#2B2A27]"
               >
-                <Sparkles className="w-4 h-4 text-[#2563EB]" />
+                <Sparkles className="w-4 h-4 landscape-short:w-3.5 landscape-short:h-3.5 text-[#2563EB]" />
                 Modo Livre
               </button>
             </div>
@@ -242,10 +242,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
         </div>
 
         {/* Single flat control-hint line tailored to touch vs desktop */}
-        <p className="text-xs font-medium text-[#5E5A51] tracking-tight sm:hidden">
+        <p className="text-xs landscape-short:text-[10.5px] font-medium text-[#5E5A51] tracking-tight sm:hidden touch-device:block desktop-device:hidden">
           Arraste para mover · Pinça para zoom · Toque para construir ou inspecionar
         </p>
-        <p className="text-xs font-medium text-[#5E5A51] tracking-tight hidden sm:block">
+        <p className="text-xs landscape-short:text-[10.5px] font-medium text-[#5E5A51] tracking-tight hidden sm:block touch-device:hidden desktop-device:block">
           WASD Mover · , / . Girar terreno · R Girar obra · Scroll Zoom · Espaço Pausar
         </p>
       </div>

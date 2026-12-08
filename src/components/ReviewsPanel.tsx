@@ -14,8 +14,8 @@ export const ReviewsPanel: React.FC<ReviewsPanelProps> = ({
   onClose,
 }) => {
   return (
-    <aside className="fixed inset-x-2 bottom-[calc(0.5rem+env(safe-area-inset-bottom))] z-30 max-h-[66dvh] sm:inset-x-auto sm:bottom-auto sm:top-[62px] sm:right-2.5 sm:z-20 sm:w-[330px] sm:max-h-[calc(100dvh-182px)] park-panel rounded-2xl p-4 flex flex-col gap-3 pointer-events-auto">
-      <div className="w-10 h-1 rounded-full bg-[#D7CEBC] mx-auto -mb-1 sm:hidden shrink-0" aria-hidden="true" />
+    <aside className="fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-30 max-h-[66dvh] sm:inset-x-auto sm:bottom-auto sm:top-[62px] sm:right-[max(0.625rem,env(safe-area-inset-right))] sm:z-20 sm:w-[330px] sm:max-h-[calc(100dvh-182px)] landscape-short:inset-x-auto landscape-short:top-[max(2.75rem,calc(env(safe-area-inset-top)+2.4rem))] landscape-short:right-[max(0.5rem,env(safe-area-inset-right))] landscape-short:bottom-[max(0.375rem,env(safe-area-inset-bottom))] landscape-short:max-h-none landscape-short:w-[min(330px,48vw)] landscape-short:p-3 landscape-short:gap-2 landscape-short:z-30 park-panel rounded-2xl landscape-short:rounded-xl p-4 flex flex-col gap-3 pointer-events-auto">
+      <div className="w-10 h-1 rounded-full bg-[#D7CEBC] mx-auto -mb-1 sm:hidden landscape-short:hidden shrink-0" aria-hidden="true" />
       <div className="flex items-start justify-between gap-2 shrink-0">
         <div>
           <h2 className="font-display font-bold text-lg leading-tight text-[#2B2A27] flex items-center gap-1.5">
@@ -47,7 +47,7 @@ export const ReviewsPanel: React.FC<ReviewsPanelProps> = ({
         </button>
       </div>
 
-      <div className="overflow-y-auto touch-scroll-y pr-0.5 space-y-2.5 min-h-[120px]">
+      <div className="overflow-y-auto touch-scroll-y pr-0.5 space-y-2.5 min-h-0 flex-1">
         {reviews.length === 0 ? (
           <div className="rounded-xl bg-[#F5EFE2] p-4 text-center text-xs text-[#6E695E]">
             Nenhuma avaliação recebida ainda. Aguarde os primeiros visitantes concluírem o passeio!
