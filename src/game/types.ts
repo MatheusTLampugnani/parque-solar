@@ -55,6 +55,7 @@ export interface LandPlotDef {
   height: number;
   name: string;
   cost: number;
+  minLevel?: number;
   starterUnlocked: boolean;
 }
 
@@ -72,13 +73,18 @@ export interface SaveSlotSummary {
 
 export type BuildingKind =
   | 'entrance'
-  // Rides (7)
+  // Rides (12)
   | 'carousel'
   | 'teacups'
   | 'ferris_wheel'
+  | 'mini_train'
   | 'bumper_cars'
+  | 'wave_swinger'
+  | 'haunted_house'
   | 'viking_ship'
+  | 'cinema_4d'
   | 'drop_tower'
+  | 'water_splash'
   | 'roller_coaster'
   // Services & Shops (7)
   | 'food_stall'

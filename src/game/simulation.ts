@@ -217,6 +217,17 @@ export class ParkSimulation {
   public buyPlot(plotId: string): boolean {
     const plot = LAND_PLOTS.find((p) => p.id === plotId);
     if (!plot || this.unlockedPlots.has(plot.id)) return false;
+    if (plot.minLevel && this.parkLevel < plot.minLevel) {
+      sound.playError();
+      this.spawnFloatingText(
+        plot.x + plot.width * 0.5,
+        plot.y + plot.height * 0.5,
+        `Requer Nível ${plot.minLevel}!`,
+        '#D97706',
+        34
+      );
+      return false;
+    }
     if (this.money < plot.cost) {
       sound.playError();
       this.spawnFloatingText(
@@ -1563,7 +1574,7 @@ export class ParkSimulation {
     const levelSoftMax = 24 + levelDef.maxVisitorCapBonus;
     const ratingFactor = 0.55 + (this.cachedRating / 100) * 0.68;
     const eventMult = this.activeEvent?.kind === 'busy_weekend' ? 1.4 : 1;
-    const weatherMult = this.weather === 'rainy' ? 0.88 : 1;
+    const weatherMult = this.weather === 'rainy' ? 0.78 : 1;
     return clamp(Math.round(cap * ratingFactor * eventMult * weatherMult), 6, Math.min(130, Math.round(levelSoftMax * eventMult)));
   }
 
@@ -1634,8 +1645,8 @@ export class ParkSimulation {
         continue;
       }
       const fairPrice = getEffectiveFairPrice(b.kind, b.level);
-      if (b.price > fairPrice * 1.2) {
-        pricePenalty += Math.min(4, (b.price - fairPrice * 1.2) * 0.4);
+      if (b.price > fairPrice * 1.1) {
+        pricePenalty += Math.min(5, (b.price - fairPrice * 1.1) * 0.55);
       }
     }
     const pricesScore = clamp(Math.round(15 - pricePenalty), 0, 15);
@@ -1682,18 +1693,11 @@ export class ParkSimulation {
         this.currentDayFinance.entranceIncome += entrance.price;
         entrance.totalRevenue += entrance.price;
         entrance.dailyRevenue += entrance.price;
-        this.spawnFloatingText(
-          ENTRANCE_POS.x + 0.5,
-          ENTRANCE_POS.y + 0.5,
-          `+R$ ${entrance.price}`,
-          '#16A34A',
-          32
-        );
         sound.playCoin();
       }
       entrance.totalUses += 1;
       this.totalEntered += 1;
-      this.addParkXp(2);
+      this.addParkXp(0.5);
     }
 
     const spawnPt = startTile ?? { x: ENTRANCE_POS.x, y: ENTRANCE_POS.y };
@@ -1915,20 +1919,33 @@ export class ParkSimulation {
         this.activeEvent?.kind === 'food_festival' && isShopKind(b.kind) ? 1.2 : 1;
       const isRainUmbrellaBoost =
         this.weather === 'rainy' && b.kind === 'souvenir_shop' && !v.hasUmbrella ? 1.25 : 1;
-      if (b.price > fairPrice * 1.5 * isFoodEventBoost * isRainUmbrellaBoost) {
+      const wearPriceTolerance = isRideKind(b.kind) && b.condition < 65 ? 0.9 : 1;
+      if (b.price > fairPrice * 1.35 * wearPriceTolerance * isFoodEventBoost * isRainUmbrellaBoost) {
         sawTooExpensive = true;
         continue;
       }
 
       const recentPenalty = v.lastVisitedIds.includes(b.id) ? -28 : 0;
-      const priceBonus = b.price <= fairPrice ? 12 : -10;
+      const priceBonus = b.price <= fairPrice ? 12 : -18;
       const queuePenalty = b.queue.length * 4.5;
       const qualityBonus = isRideKind(b.kind) ? b.quality * 0.25 : 0;
+      const isOutdoorRide =
+        isRideKind(b.kind) &&
+        b.kind !== 'bumper_cars' &&
+        b.kind !== 'teacups' &&
+        b.kind !== 'haunted_house' &&
+        b.kind !== 'cinema_4d';
+      const rainRidePenalty =
+        this.weather === 'rainy' && isOutdoorRide ? (v.hasUmbrella ? -8 : -22) : 0;
+      const sunnySplashBonus =
+        this.weather === 'sunny' && b.kind === 'water_splash' ? 12 : 0;
       const score =
         (def.excitement || 50) +
         qualityBonus +
         recentPenalty +
-        priceBonus -
+        priceBonus +
+        rainRidePenalty +
+        sunnySplashBonus -
         queuePenalty +
         Math.random() * 22;
       scored.push({ b, score });
@@ -2014,7 +2031,8 @@ export class ParkSimulation {
       this.activeEvent?.kind === 'food_festival' && isShopKind(b.kind) ? 1.2 : 1;
     const isRainUmbrellaBoost =
       this.weather === 'rainy' && b.kind === 'souvenir_shop' && !v.hasUmbrella ? 1.25 : 1;
-    if (b.price > fairPrice * 1.55 * isFoodEventBoost * isRainUmbrellaBoost) {
+    const wearPriceTolerance = isRideKind(b.kind) && b.condition < 65 ? 0.9 : 1;
+    if (b.price > fairPrice * 1.4 * wearPriceTolerance * isFoodEventBoost * isRainUmbrellaBoost) {
       v.overpricedCount += 1;
       v.targetBuildingId = null;
       v.path = [];
@@ -2074,15 +2092,8 @@ export class ParkSimulation {
     b.totalUses += 1;
     b.currentRiders.push(v.id);
 
-    if (b.price > 0) {
-      this.spawnFloatingText(
-        b.x + b.width * 0.5,
-        b.y + b.height * 0.5,
-        `+R$ ${b.price}`,
-        '#16A34A',
-        b.kind === 'roller_coaster' ? 48 : b.kind === 'ferris_wheel' ? 54 : 36
-      );
-      if (!this.isDemoMode) sound.playCoin();
+    if (b.price > 0 && !this.isDemoMode) {
+      sound.playCoin();
     }
 
     v.state = 'USING_BUILDING';
@@ -2114,9 +2125,8 @@ export class ParkSimulation {
     b.totalUses += 1;
     b.currentRiders.push(v.id);
 
-    if (b.price > 0) {
-      this.spawnFloatingText(b.x + 0.5, b.y + 0.5, `+R$ ${b.price}`, '#16A34A', 28);
-      if (!this.isDemoMode) sound.playCoin();
+    if (b.price > 0 && !this.isDemoMode) {
+      sound.playCoin();
     }
 
     const speedBonus = b.level === 1 ? 1 : b.level === 2 ? 0.8 : 0.65;
@@ -2155,19 +2165,19 @@ export class ParkSimulation {
       if (b.kind === 'food_stall') {
         v.thought = 'Lanche delicioso!';
         v.carryingTrash = true;
-        this.addParkXp(1);
+        this.addParkXp(0.4);
       } else if (b.kind === 'pizzeria') {
         v.thought = 'A melhor pizza do parque!';
         v.carryingTrash = true;
-        this.addParkXp(2);
+        this.addParkXp(0.8);
       } else if (b.kind === 'drink_stall') {
         v.thought = 'Que bebida refrescante!';
         v.carryingTrash = true;
-        this.addParkXp(1);
+        this.addParkXp(0.4);
       } else if (b.kind === 'ice_cream_stall') {
         v.thought = 'Sorvete maravilhoso!';
         v.carryingTrash = true;
-        this.addParkXp(1.5);
+        this.addParkXp(0.6);
       } else if (b.kind === 'souvenir_shop') {
         if (this.weather === 'rainy' && !v.hasUmbrella) {
           v.hasUmbrella = true;
@@ -2176,10 +2186,10 @@ export class ParkSimulation {
           v.hasBalloon = true;
           v.thought = 'Adorei minha lembrança do parque!';
         }
-        this.addParkXp(2.5);
+        this.addParkXp(1);
       } else {
         v.thought = 'Muito melhor agora!';
-        this.addParkXp(0.5);
+        this.addParkXp(0.2);
       }
     }
 
@@ -2220,6 +2230,16 @@ export class ParkSimulation {
         b.animPhase += simDt * (b.currentRiders.length > 0 ? 0.62 : 0.2);
       } else if (b.kind === 'roller_coaster') {
         b.animPhase += simDt * 0.42 * activeMult;
+      } else if (b.kind === 'mini_train') {
+        b.animPhase += simDt * 0.95 * activeMult;
+      } else if (b.kind === 'wave_swinger') {
+        b.animPhase += simDt * 1.55 * activeMult;
+      } else if (b.kind === 'haunted_house') {
+        b.animPhase += simDt * 1.2 * activeMult;
+      } else if (b.kind === 'cinema_4d') {
+        b.animPhase += simDt * 1.4 * activeMult;
+      } else if (b.kind === 'water_splash') {
+        b.animPhase += simDt * 0.72 * activeMult;
       }
 
       if (b.cycleTimer > 0) {
@@ -2267,7 +2287,14 @@ export class ParkSimulation {
           }
 
           if (!this.isDemoMode && riders.length > 0) {
-            const wear = getEffectiveWearPerCycle(b.kind, b.level, this.serviceUpgrades);
+            const isOutdoorRide =
+              b.kind !== 'bumper_cars' &&
+              b.kind !== 'teacups' &&
+              b.kind !== 'haunted_house' &&
+              b.kind !== 'cinema_4d';
+            const weatherWearMult = this.weather === 'rainy' && isOutdoorRide ? 1.35 : 1;
+            const wear =
+              getEffectiveWearPerCycle(b.kind, b.level, this.serviceUpgrades) * weatherWearMult;
             b.condition = Math.max(0, b.condition - wear);
             const baseQ = getEffectiveBaseQuality(b.kind, b.level);
             b.quality = Math.max(35, Math.round(baseQ * (0.65 + 0.35 * (b.condition / 100))));
@@ -2332,7 +2359,7 @@ export class ParkSimulation {
     color: string,
     zOffset = 24
   ): void {
-    if (this.floatingTexts.length > 36) {
+    if (this.floatingTexts.length >= 8) {
       this.floatingTexts.shift();
     }
     this.floatingTexts.push({
@@ -2343,7 +2370,7 @@ export class ParkSimulation {
       text,
       color,
       age: 0,
-      duration: 1.45,
+      duration: 1.25,
     });
   }
 
@@ -2462,28 +2489,29 @@ export class ParkSimulation {
       v.fun = clamp(v.fun - simDt * 0.65, 0, 100);
       v.bladder = clamp(v.bladder - simDt * 0.48, 0, 100);
       if (this.weather === 'rainy' && !v.hasUmbrella) {
-        v.happiness = clamp(v.happiness - simDt * 0.35, 0, 100);
+        v.happiness = clamp(v.happiness - simDt * 0.5, 0, 100);
       }
 
       if (v.state === 'QUEUING') {
         v.queueWaitTime += simDt;
         v.maxQueueWait = Math.max(v.maxQueueWait, v.queueWaitTime);
 
-        if (v.queueWaitTime > 4.5) {
-          v.happiness = clamp(v.happiness - simDt * 1.45, 0, 100);
+        if (v.queueWaitTime > 3.5) {
+          v.happiness = clamp(v.happiness - simDt * 1.75, 0, 100);
           v.urgentNeed = 'queue';
-          if (v.queueWaitTime > 10) {
+          if (v.queueWaitTime > 8) {
             v.thought = 'A fila está enorme!';
           }
         }
 
-        if (v.queueWaitTime > 24) {
+        if (v.queueWaitTime > 18) {
           const qb = this.buildings.find((item) => item.id === v.queuingBuildingId);
           if (qb) {
             qb.queue = qb.queue.filter((id) => id !== v.id);
           }
           v.queuingBuildingId = null;
           v.state = 'WALKING';
+          v.happiness = Math.max(0, v.happiness - 6);
           v.thought = 'Desisti da fila, demorou demais!';
           this.chooseNextGoal(v);
         }

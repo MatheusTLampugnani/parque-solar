@@ -101,6 +101,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
         <PlotInspector
           plot={plot}
           money={hud.money}
+          parkLevel={hud.parkLevel}
           isAdjacent={isSelectedPlotAdjacent}
           onClose={onClose}
           onBuyPlot={onBuyPlot}
@@ -644,6 +645,7 @@ const StaffInspector: React.FC<StaffInspectorProps> = ({ staff, onClose, onFireS
 interface PlotInspectorProps {
   plot: LandPlotDef;
   money: number;
+  parkLevel: number;
   isAdjacent: boolean;
   onClose: () => void;
   onBuyPlot: (plotId: string) => void;
@@ -652,12 +654,15 @@ interface PlotInspectorProps {
 const PlotInspector: React.FC<PlotInspectorProps> = ({
   plot,
   money,
+  parkLevel,
   isAdjacent,
   onClose,
   onBuyPlot,
 }) => {
+  const minLevel = plot.minLevel ?? 1;
+  const meetsLevel = parkLevel >= minLevel;
   const canAfford = money >= plot.cost;
-  const canBuy = isAdjacent && canAfford;
+  const canBuy = isAdjacent && meetsLevel && canAfford;
 
   return (
     <div className="flex flex-col gap-3">
@@ -686,6 +691,13 @@ const PlotInspector: React.FC<PlotInspectorProps> = ({
       <p className="text-xs text-[#5C574D] leading-relaxed bg-[#F5EFE2] rounded-xl px-3 py-2.5">
         Expanda o parque para construir novas atrações, lojas e áreas temáticas neste terreno.
       </p>
+
+      {!meetsLevel && (
+        <div className="flex items-start gap-2 rounded-xl bg-[#FEE2E2] border border-[#FCA5A5] p-2.5 text-xs font-medium text-[#991B1B]">
+          <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5 text-[#DC2626]" />
+          <span>Requer Nível {minLevel} do parque para desbloquear este terreno.</span>
+        </div>
+      )}
 
       {!isAdjacent && (
         <div className="flex items-start gap-2 rounded-xl bg-[#FEF3C7] border border-[#F59E0B] p-2.5 text-xs font-medium text-[#92400E]">

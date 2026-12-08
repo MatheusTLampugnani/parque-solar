@@ -417,21 +417,28 @@ export function renderPark(
           ? 72
           : b.kind === 'viking_ship'
             ? 64
-            : b.kind === 'roller_coaster'
-              ? 56
-              : b.kind === 'bumper_cars'
-                ? 44
-                : 36;
+            : b.kind === 'wave_swinger'
+              ? 58
+              : b.kind === 'roller_coaster'
+                ? 56
+                : b.kind === 'water_splash'
+                  ? 54
+                  : b.kind === 'cinema_4d'
+                    ? 46
+                    : b.kind === 'bumper_cars' || b.kind === 'haunted_house'
+                      ? 44
+                      : 36;
     const bob = Math.sin(timeSec * 4) * 2.5;
     const pos = gridToWorld(b.x + b.width * 0.5, b.y + b.height * 0.5, baseZ + bob);
 
+    const isSelected = sim.selection?.type === 'building' && sim.selection.id === b.id;
     if (b.broken) {
       drawPillLabel(ctx, pos.x, pos.y, 'Quebrada!', '#DC2626', '#FFFDF7');
     } else if (isShopKind(b.kind) && b.stock <= 0) {
       drawPillLabel(ctx, pos.x, pos.y, 'Sem estoque', '#D97706', '#FFFDF7');
     } else if (!b.connected && b.kind !== 'trash_bin') {
       drawPillLabel(ctx, pos.x, pos.y, 'Conecte caminho', '#D97706', '#FFFDF7');
-    } else if (b.queue.length > 0) {
+    } else if (b.queue.length >= 5 || (isSelected && b.queue.length > 0)) {
       const qPos = gridToWorld(b.x + b.width * 0.5, b.y + b.height * 0.5, baseZ - 6);
       drawPillLabel(
         ctx,
@@ -768,13 +775,19 @@ function drawLockedPlotPlaques(
     if (!adjacent && !isSelected && !isHovered) continue;
 
     const c = gridToWorld(plot.x + plot.width * 0.5, plot.y + plot.height * 0.5, 10);
-    const label = `${plot.name} · R$ ${plot.cost}`;
+    const levelLocked = Boolean(plot.minLevel && sim.parkLevel < plot.minLevel);
+    const label =
+      isSelected || isHovered
+        ? `${plot.name} · R$ ${plot.cost}`
+        : levelLocked
+          ? `Nv.${plot.minLevel} · R$ ${plot.cost}`
+          : `R$ ${plot.cost}`;
     drawPillLabel(
       ctx,
       c.x,
       c.y,
       label,
-      isSelected ? '#D97706' : isHovered ? '#2B2A27' : 'rgba(43, 42, 39, 0.76)',
+      isSelected ? '#D97706' : isHovered ? '#2B2A27' : 'rgba(43, 42, 39, 0.58)',
       '#FFFDF7'
     );
   }
@@ -1125,6 +1138,21 @@ function drawBuilding(
       break;
     case 'roller_coaster':
       drawRollerCoaster(ctx, b);
+      break;
+    case 'mini_train':
+      drawMiniTrain(ctx, b);
+      break;
+    case 'wave_swinger':
+      drawWaveSwinger(ctx, b);
+      break;
+    case 'haunted_house':
+      drawHauntedHouse(ctx, b);
+      break;
+    case 'cinema_4d':
+      drawCinema4D(ctx, b);
+      break;
+    case 'water_splash':
+      drawWaterSplash(ctx, b);
       break;
     case 'food_stall':
       drawFoodStall(ctx, b);
@@ -1931,6 +1959,252 @@ function drawDropTower(ctx: CanvasRenderingContext2D, b: BuildingInstance): void
   ctx.fillStyle = '#FACC15';
   for (let i = -2; i <= 2; i++) {
     ctx.fillRect(gPos.x + i * 5.2 - 1.5, gPos.y + 1, 3, 4.5);
+  }
+}
+
+function drawMiniTrain(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
+  drawIsoBox(ctx, b.x + 0.08, b.y + 0.08, 1.84, 1.84, 0, 4, '#A7D179', '#8AB55B', '#709846');
+  const center = gridToWorld(b.x + 1, b.y + 1, 4);
+
+  // Oval track bed + rails
+  ctx.strokeStyle = '#78716C';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.ellipse(center.x, center.y, 38, 19, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#D6D3D1';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.ellipse(center.x, center.y, 39.5, 20, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.ellipse(center.x, center.y, 36.5, 18, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Small central station hut
+  drawIsoBox(ctx, b.x + 0.72, b.y + 0.72, 0.56, 0.56, 4, 10, '#F5E6C8', '#DEC7A1', '#C4AC84');
+  drawIsoBox(ctx, b.x + 0.66, b.y + 0.66, 0.68, 0.68, 14, 4, '#B91C1C', '#991B1B', '#7F1D1D');
+
+  // Animated locomotive + 2 passenger cars
+  const carColors = ['#DC2626', '#F59E0B', '#2563EB'];
+  for (let i = 2; i >= 0; i--) {
+    const ang = b.animPhase - i * 0.42;
+    const tx = center.x + Math.cos(ang) * 38;
+    const ty = center.y + Math.sin(ang) * 19;
+
+    ctx.fillStyle = carColors[i];
+    ctx.strokeStyle = '#1E293B';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.roundRect(tx - 6.5, ty - 7, 13, 8, 2);
+    ctx.fill();
+    ctx.stroke();
+
+    if (i === 0) {
+      // Chimney + smoke puffs
+      ctx.fillStyle = '#1E293B';
+      ctx.fillRect(tx - 2, ty - 12, 4, 5);
+      if (!b.broken) {
+        for (let s = 0; s < 2; s++) {
+          const puffT = ((b.animPhase * 1.4 + s * 0.5) % 1);
+          ctx.fillStyle = `rgba(255,255,255,${(1 - puffT) * 0.65})`;
+          ctx.beginPath();
+          ctx.arc(tx - puffT * 4, ty - 14 - puffT * 12, 2.2 + puffT * 2.5, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+}
+
+function drawWaveSwinger(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
+  drawIsoBox(ctx, b.x + 0.08, b.y + 0.08, 1.84, 1.84, 0, 4, '#F4D58D', '#D9B15F', '#B89040');
+  const base = gridToWorld(b.x + 1, b.y + 1, 4);
+  const tilt = b.broken ? 0 : Math.sin(b.animPhase * 0.7) * 4;
+  const top = { x: base.x + tilt, y: base.y - 42 };
+
+  // Central striped column
+  ctx.fillStyle = '#EA580C';
+  ctx.fillRect(base.x - 5, base.y - 40, 10, 40);
+  ctx.fillStyle = '#FFFDF7';
+  ctx.fillRect(base.x - 5, base.y - 30, 10, 6);
+  ctx.fillRect(base.x - 5, base.y - 16, 10, 6);
+
+  // Suspended swings (back half, then canopy, then front half)
+  const seatColors = ['#EF4444', '#3B82F6', '#FACC15', '#10B981', '#EC4899', '#8B5CF6'];
+  const seats: Array<{ x: number; y: number; color: string }> = [];
+  for (let i = 0; i < 6; i++) {
+    const ang = b.animPhase + (i * Math.PI * 2) / 6;
+    const radius = b.broken ? 22 : 34;
+    const sx = top.x + Math.cos(ang) * radius;
+    const sy = top.y + 18 + Math.sin(ang) * (radius * 0.48);
+    seats.push({ x: sx, y: sy, color: seatColors[i] });
+  }
+
+  for (const s of seats) {
+    ctx.strokeStyle = '#94A3B8';
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(top.x + (s.x - top.x) * 0.55, top.y);
+    ctx.lineTo(s.x, s.y);
+    ctx.stroke();
+
+    ctx.fillStyle = s.color;
+    ctx.beginPath();
+    ctx.arc(s.x, s.y, 3.3, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Festive umbrella canopy
+  ctx.fillStyle = '#F97316';
+  ctx.beginPath();
+  ctx.ellipse(top.x, top.y, 26, 12, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#FACC15';
+  ctx.beginPath();
+  ctx.moveTo(top.x, top.y - 15);
+  ctx.lineTo(top.x - 26, top.y);
+  ctx.lineTo(top.x + 26, top.y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#FFFDF7';
+  ctx.beginPath();
+  ctx.arc(top.x, top.y - 16, 3.2, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawHauntedHouse(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
+  // Cobblestone base
+  drawIsoBox(ctx, b.x + 0.08, b.y + 0.08, 1.84, 1.84, 0, 4, '#64748B', '#475569', '#334155');
+  // Dark manor walls
+  drawIsoBox(ctx, b.x + 0.2, b.y + 0.2, 1.6, 1.6, 4, 22, '#5B21B6', '#4C1D95', '#3B0764');
+  // Roof
+  drawIsoBox(ctx, b.x + 0.14, b.y + 0.14, 1.72, 1.72, 26, 6, '#1E1B4B', '#312E81', '#1E1B4B');
+
+  const roofCenter = gridToWorld(b.x + 1, b.y + 1, 32);
+  // Pointed spire
+  ctx.fillStyle = '#312E81';
+  ctx.beginPath();
+  ctx.moveTo(roofCenter.x, roofCenter.y - 20);
+  ctx.lineTo(roofCenter.x - 16, roofCenter.y);
+  ctx.lineTo(roofCenter.x + 16, roofCenter.y);
+  ctx.closePath();
+  ctx.fill();
+
+  // Glowing eerie windows
+  const glow = b.broken ? 0.25 : 0.75 + Math.sin(b.animPhase * 3) * 0.25;
+  ctx.fillStyle = `rgba(163, 230, 53, ${glow})`;
+  ctx.fillRect(roofCenter.x - 16, roofCenter.y + 11, 5, 6);
+  ctx.fillRect(roofCenter.x + 11, roofCenter.y + 11, 5, 6);
+
+  // Floating friendly ghost
+  if (!b.broken) {
+    const gx = roofCenter.x + Math.sin(b.animPhase * 1.4) * 16;
+    const gy = roofCenter.y - 14 + Math.cos(b.animPhase * 2.2) * 5;
+    ctx.fillStyle = 'rgba(248, 250, 252, 0.9)';
+    ctx.beginPath();
+    ctx.arc(gx, gy, 5, Math.PI, 0);
+    ctx.lineTo(gx + 5, gy + 6);
+    ctx.lineTo(gx - 5, gy + 6);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#1E1B4B';
+    ctx.fillRect(gx - 2.2, gy - 1.5, 1.4, 1.8);
+    ctx.fillRect(gx + 0.8, gy - 1.5, 1.4, 1.8);
+  }
+}
+
+function drawCinema4D(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
+  drawIsoBox(ctx, b.x + 0.08, b.y + 0.08, 1.84, 1.84, 0, 4, '#CBD5E1', '#94A3B8', '#64748B');
+  drawIsoBox(ctx, b.x + 0.16, b.y + 0.16, 1.68, 1.68, 4, 16, '#0F172A', '#1E293B', '#0F172A');
+
+  const top = gridToWorld(b.x + 1, b.y + 1, 20);
+  // Futuristic dome
+  ctx.fillStyle = '#0284C7';
+  ctx.beginPath();
+  ctx.ellipse(top.x, top.y, 32, 16, 0, Math.PI, Math.PI * 2);
+  ctx.ellipse(top.x, top.y, 32, 14, 0, 0, Math.PI);
+  ctx.fill();
+
+  // Neon cyan ring + animated marquee pulse
+  ctx.strokeStyle = '#38BDF8';
+  ctx.lineWidth = 2.4;
+  ctx.beginPath();
+  ctx.ellipse(top.x, top.y + 1, 33, 15, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  if (!b.broken) {
+    const beamAlpha = 0.25 + Math.abs(Math.sin(b.animPhase * 1.5)) * 0.35;
+    ctx.fillStyle = `rgba(56, 189, 248, ${beamAlpha})`;
+    ctx.beginPath();
+    ctx.moveTo(top.x - 10, top.y - 10);
+    ctx.lineTo(top.x - 24, top.y - 36);
+    ctx.lineTo(top.x - 8, top.y - 36);
+    ctx.closePath();
+    ctx.fill();
+    ctx.beginPath();
+    ctx.moveTo(top.x + 10, top.y - 10);
+    ctx.lineTo(top.x + 8, top.y - 36);
+    ctx.lineTo(top.x + 24, top.y - 36);
+    ctx.closePath();
+    ctx.fill();
+  }
+
+  ctx.fillStyle = '#FFFDF7';
+  ctx.font = '700 8px "Plus Jakarta Sans", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('4D', top.x, top.y - 2);
+}
+
+function drawWaterSplash(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
+  // 3x2 water pool base
+  drawIsoBox(ctx, b.x + 0.06, b.y + 0.06, 2.88, 1.88, 0, 4, '#38BDF8', '#0284C7', '#0369A1');
+  drawIsoBox(ctx, b.x + 0.16, b.y + 0.16, 2.68, 1.68, 4, 2, '#7DD3FC', '#0EA5E9', '#0284C7');
+
+  // Elevated waterfall ramp on one side
+  drawIsoBox(ctx, b.x + 0.22, b.y + 0.35, 0.9, 1.3, 6, 22, '#94A3B8', '#64748B', '#475569');
+  drawIsoBox(ctx, b.x + 0.3, b.y + 0.45, 0.72, 1.1, 28, 3, '#38BDF8', '#0EA5E9', '#0284C7');
+
+  const dropBase = gridToWorld(b.x + 1.4, b.y + 1.0, 6);
+  const topRamp = gridToWorld(b.x + 0.65, b.y + 1.0, 30);
+
+  // Waterfall chute line
+  ctx.strokeStyle = '#BAE6FD';
+  ctx.lineWidth = 10;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(topRamp.x, topRamp.y);
+  ctx.lineTo(dropBase.x, dropBase.y);
+  ctx.stroke();
+
+  // Animated boat sliding down the chute
+  const t = b.broken ? 0.2 : ((b.animPhase % 1) + 1) % 1;
+  const bx = topRamp.x + (dropBase.x - topRamp.x) * t;
+  const by = topRamp.y + (dropBase.y - topRamp.y) * t;
+  ctx.fillStyle = '#F59E0B';
+  ctx.strokeStyle = '#B45309';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.ellipse(bx, by - 2, 8, 4.5, 0.35, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Splash droplets at bottom
+  if (!b.broken && t > 0.65) {
+    const splashP = (t - 0.65) / 0.35;
+    ctx.fillStyle = `rgba(224, 242, 254, ${1 - splashP * 0.7})`;
+    for (let i = -2; i <= 2; i++) {
+      ctx.beginPath();
+      ctx.arc(
+        dropBase.x + i * 7 * splashP,
+        dropBase.y - Math.sin(splashP * Math.PI) * 14,
+        2.5,
+        0,
+        Math.PI * 2
+      );
+      ctx.fill();
+    }
   }
 }
 
