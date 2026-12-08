@@ -120,6 +120,44 @@ export function rectDepth(
 }
 
 /**
+ * Checks whether a world-space point (wx, wy) hits the 3D extruded isometric
+ * bounding prism of a footprint (gx, gy, w, h) with vertical height `visualHeight`.
+ */
+export function isPointInIsoBox(
+  wx: number,
+  wy: number,
+  gx: number,
+  gy: number,
+  w: number,
+  h: number,
+  visualHeight: number,
+  rot: CameraRotation = activeViewRotation
+): boolean {
+  const p0 = gridToView(gx, gy, rot);
+  const p1 = gridToView(gx + w, gy, rot);
+  const p2 = gridToView(gx + w, gy + h, rot);
+  const p3 = gridToView(gx, gy + h, rot);
+
+  const minVx = Math.min(p0.vx, p1.vx, p2.vx, p3.vx);
+  const maxVx = Math.max(p0.vx, p1.vx, p2.vx, p3.vx);
+  const minVy = Math.min(p0.vy, p1.vy, p2.vy, p3.vy);
+  const maxVy = Math.max(p0.vy, p1.vy, p2.vy, p3.vy);
+
+  const halfW = TILE_W / 2;
+  const halfH = TILE_H / 2;
+  const u = wx / halfW;
+
+  if (u < minVx - maxVy || u > maxVx - minVy) {
+    return false;
+  }
+
+  const vMin = Math.max(2 * minVx - u, 2 * minVy + u);
+  const vMax = Math.min(2 * maxVx - u, 2 * maxVy + u);
+
+  return wy <= vMax * halfH && wy >= vMin * halfH - visualHeight;
+}
+
+/**
  * Converts continuous grid coordinates (gx, gy) and elevation z (in world pixels)
  * to world-space pixel coordinates using the active or specified camera rotation.
  */

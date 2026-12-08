@@ -176,10 +176,85 @@ export const LAND_PLOTS: LandPlotDef[] = [
   },
 ];
 
-export function getPlotForTile(gx: number, gy: number): LandPlotDef | null {
+export function buildOuterRingPlots(
+  ring: 1 | 2,
+  baseCost: number,
+  stepCost: number,
+  minLevel: number
+): LandPlotDef[] {
+  const minP = -ring;
+  const maxPx = 2 + ring;
+  const maxPy = 2;
+  const plots: LandPlotDef[] = [];
+  let idx = 0;
+
+  for (let py = minP; py <= maxPy; py++) {
+    for (let px = minP; px <= maxPx; px++) {
+      const onOuterEdge = px === minP || px === maxPx || py === minP;
+      if (!onOuterEdge) continue;
+      const distFromEntrance = Math.abs(px - 1) + Math.abs(py - 2);
+      plots.push({
+        id: `plot_${px}_${py}`,
+        px,
+        py,
+        x: px * PLOT_SIZE,
+        y: py * PLOT_SIZE,
+        width: PLOT_SIZE,
+        height: PLOT_SIZE,
+        name: `Setor Externo ${ring === 1 ? 'I' : 'II'}-${++idx}`,
+        cost: baseCost + distFromEntrance * stepCost,
+        minLevel,
+        starterUnlocked: false,
+      });
+    }
+  }
+  return plots;
+}
+
+export const RING_1_PLOTS: LandPlotDef[] = buildOuterRingPlots(1, 2400, 220, 4);
+export const RING_2_PLOTS: LandPlotDef[] = buildOuterRingPlots(2, 4200, 300, 6);
+export const ALL_LAND_PLOTS: LandPlotDef[] = [...LAND_PLOTS, ...RING_1_PLOTS, ...RING_2_PLOTS];
+
+export function getVisiblePlots(unlockedPlots: Set<string>): LandPlotDef[] {
+  const allCoreUnlocked = LAND_PLOTS.every((p) => unlockedPlots.has(p.id));
+  if (!allCoreUnlocked) return LAND_PLOTS;
+  const allRing1Unlocked = RING_1_PLOTS.every((p) => unlockedPlots.has(p.id));
+  if (!allRing1Unlocked) return [...LAND_PLOTS, ...RING_1_PLOTS];
+  return ALL_LAND_PLOTS;
+}
+
+export function getPlotById(plotId: string): LandPlotDef | null {
+  return ALL_LAND_PLOTS.find((p) => p.id === plotId) ?? null;
+}
+
+export function getIslandBounds(plots: LandPlotDef[]): {
+  minX: number;
+  maxX: number;
+  minY: number;
+  maxY: number;
+} {
+  let minX = 0;
+  let maxX = GRID_SIZE;
+  let minY = 0;
+  let maxY = GRID_SIZE;
+  for (const p of plots) {
+    if (p.x < minX) minX = p.x;
+    if (p.x + p.width > maxX) maxX = p.x + p.width;
+    if (p.y < minY) minY = p.y;
+    if (p.y + p.height > maxY) maxY = p.y + p.height;
+  }
+  return { minX, maxX, minY, maxY };
+}
+
+export function getPlotForTile(
+  gx: number,
+  gy: number,
+  unlockedPlots?: Set<string>
+): LandPlotDef | null {
   const px = Math.floor(gx / PLOT_SIZE);
   const py = Math.floor(gy / PLOT_SIZE);
-  return LAND_PLOTS.find((p) => p.px === px && p.py === py) ?? null;
+  const pool = unlockedPlots ? getVisiblePlots(unlockedPlots) : ALL_LAND_PLOTS;
+  return pool.find((p) => p.px === px && p.py === py) ?? null;
 }
 
 export const PARK_EVENTS_CATALOG: Record<
@@ -1232,6 +1307,41 @@ export function isSceneryKind(kind: BuildingKind): boolean {
 export function getBuildingName(kind: BuildingKind): string {
   if (kind === 'entrance') return 'Entrada do Parque';
   return BUILDING_CATALOG[kind].name;
+}
+
+const BUILDING_VISUAL_HEIGHTS: Record<BuildingKind, number> = {
+  entrance: 38,
+  carousel: 40,
+  teacups: 26,
+  mini_train: 24,
+  ferris_wheel: 68,
+  bumper_cars: 42,
+  wave_swinger: 56,
+  haunted_house: 44,
+  viking_ship: 60,
+  cinema_4d: 44,
+  drop_tower: 92,
+  water_splash: 48,
+  roller_coaster: 52,
+  food_stall: 30,
+  drink_stall: 30,
+  ice_cream_stall: 30,
+  souvenir_shop: 30,
+  pizzeria: 30,
+  restroom: 28,
+  trash_bin: 18,
+  flower_bed: 14,
+  park_tree: 36,
+  bench: 16,
+  hedge_fence: 16,
+  lamp_post: 32,
+  park_arch: 36,
+  fountain: 26,
+  statue: 40,
+};
+
+export function getBuildingVisualHeight(kind: BuildingKind): number {
+  return BUILDING_VISUAL_HEIGHTS[kind] ?? 32;
 }
 
 export function getBuildingUpgradeCost(

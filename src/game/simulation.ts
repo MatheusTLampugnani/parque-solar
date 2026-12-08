@@ -17,9 +17,11 @@ import {
   getEffectiveWearPerCycle,
   getNextParkLevelDef,
   getParkLevelDefForXp,
+  getPlotById,
   getPlotForTile,
   getRepairCostForCondition,
   getRestockCostForStock,
+  getVisiblePlots,
   GRID_SIZE,
   HAIR_PALETTE,
   isRideKind,
@@ -202,10 +204,10 @@ export class ParkSimulation {
   }
 
   public isPlotAdjacentToUnlocked(plotId: string): boolean {
-    const plot = LAND_PLOTS.find((p) => p.id === plotId);
+    const plot = getPlotById(plotId);
     if (!plot) return false;
     for (const unlockedId of this.unlockedPlots) {
-      const other = LAND_PLOTS.find((p) => p.id === unlockedId);
+      const other = getPlotById(unlockedId);
       if (!other) continue;
       if (Math.abs(other.px - plot.px) + Math.abs(other.py - plot.py) === 1) {
         return true;
@@ -215,7 +217,7 @@ export class ParkSimulation {
   }
 
   public buyPlot(plotId: string): boolean {
-    const plot = LAND_PLOTS.find((p) => p.id === plotId);
+    const plot = getPlotById(plotId);
     if (!plot || this.unlockedPlots.has(plot.id)) return false;
     if (plot.minLevel && this.parkLevel < plot.minLevel) {
       sound.playError();
@@ -240,16 +242,20 @@ export class ParkSimulation {
       return false;
     }
 
+    const prevVisibleCount = getVisiblePlots(this.unlockedPlots).length;
     this.money -= plot.cost;
     this.currentDayFinance.constructionExpense += plot.cost;
     this.unlockedPlots.add(plot.id);
+    const nextVisibleCount = getVisiblePlots(this.unlockedPlots).length;
     this.selection = null;
     this.addParkXp(25);
     this.spawnBurst(plot.x + plot.width * 0.5, plot.y + plot.height * 0.5, '#22C55E', 22);
     this.spawnFloatingText(
       plot.x + plot.width * 0.5,
       plot.y + plot.height * 0.5,
-      `${plot.name} liberado!`,
+      nextVisibleCount > prevVisibleCount
+        ? `${plot.name} liberado! Novos terrenos ao redor!`
+        : `${plot.name} liberado!`,
       '#15803D',
       38
     );
@@ -1756,8 +1762,8 @@ export class ParkSimulation {
 
   private chooseNextGoal(v: Visitor): void {
     const currTile: GridPoint = {
-      x: clamp(Math.floor(v.x), 0, GRID_SIZE - 1),
-      y: clamp(Math.floor(v.y), 0, GRID_SIZE - 1),
+      x: clamp(Math.floor(v.x), -12, GRID_SIZE + 11),
+      y: clamp(Math.floor(v.y), -12, GRID_SIZE - 1),
     };
 
     const shouldLeave =
@@ -1792,7 +1798,9 @@ export class ParkSimulation {
       { need: 'thirst', val: v.thirst },
       { need: 'fun', val: v.fun },
     ];
-    const urgentChecks = needCandidates.filter((n) => n.val < 40);
+    const urgentChecks = needCandidates.filter((n) =>
+      n.need === 'hunger' ? n.val < 48 : n.val < 40
+    );
     urgentChecks.sort((a, b) => a.val - b.val);
 
     for (const check of urgentChecks) {
@@ -1809,9 +1817,16 @@ export class ParkSimulation {
           v.thought = 'Vou comer alguma coisa!';
           return;
         }
-        v.unmetNeedCount += 1;
-        v.thought = 'Estou com fome!';
-        v.urgentNeed = 'hunger';
+        const hasStockedFood = this.buildings.some(
+          (b) => b.connected && b.kind !== 'entrance' && ALL_FOOD_KINDS.includes(b.kind) && b.stock > 0
+        );
+        if (!hasStockedFood) {
+          v.unmetNeedCount += 1;
+        }
+        if (v.hunger < 28) {
+          v.thought = 'Estou com fome!';
+          v.urgentNeed = 'hunger';
+        }
       } else if (check.need === 'thirst') {
         if (this.tryRouteToKind(v, currTile, ALL_DRINK_KINDS)) {
           v.thought = 'Preciso de uma bebida gelada!';
@@ -2484,8 +2499,8 @@ export class ParkSimulation {
       }
 
       // Calmer, unhurried need decay so gameplay feels relaxed and strategic
-      v.hunger = clamp(v.hunger - simDt * (isFoodFest ? 0.78 : 0.58), 0, 100);
-      v.thirst = clamp(v.thirst - simDt * (isFoodFest ? 0.92 : 0.72), 0, 100);
+      v.hunger = clamp(v.hunger - simDt * (isFoodFest ? 0.52 : 0.38), 0, 100);
+      v.thirst = clamp(v.thirst - simDt * (isFoodFest ? 0.72 : 0.55), 0, 100);
       v.fun = clamp(v.fun - simDt * 0.65, 0, 100);
       v.bladder = clamp(v.bladder - simDt * 0.48, 0, 100);
       if (this.weather === 'rainy' && !v.hasUmbrella) {
@@ -2518,11 +2533,16 @@ export class ParkSimulation {
         continue;
       }
 
+      const targetB = v.targetBuildingId
+        ? this.buildings.find((b) => b.id === v.targetBuildingId)
+        : undefined;
+      const isHeadingToFood = Boolean(targetB && ALL_FOOD_KINDS.includes(targetB.kind as BuildableKind));
       const minNeed = Math.min(v.bladder, v.hunger, v.thirst, v.fun);
       if (minNeed < 40) {
         if (v.bladder === minNeed) v.urgentNeed = 'bladder';
-        else if (v.hunger === minNeed) v.urgentNeed = 'hunger';
-        else if (v.thirst === minNeed) v.urgentNeed = 'thirst';
+        else if (v.hunger === minNeed) {
+          v.urgentNeed = v.hunger < 28 && !isHeadingToFood ? 'hunger' : 'none';
+        } else if (v.thirst === minNeed) v.urgentNeed = 'thirst';
         else v.urgentNeed = 'fun';
       } else if (v.urgentNeed !== 'happy' && v.urgentNeed !== 'angry') {
         v.urgentNeed = 'none';
@@ -2766,7 +2786,7 @@ export class ParkSimulation {
       const found = this.staff.find((s) => s.id === this.selection?.id);
       if (found) selectedStaff = { ...found };
     } else if (this.selection?.type === 'plot') {
-      selectedPlot = LAND_PLOTS.find((p) => p.id === this.selection?.id) ?? null;
+      selectedPlot = getPlotById(this.selection?.id) ?? null;
     }
 
     let disconnectedCount = 0;

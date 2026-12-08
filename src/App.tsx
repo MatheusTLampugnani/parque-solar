@@ -26,11 +26,18 @@ import {
   ALL_SERVICE_KINDS,
   BUILDING_CATALOG,
   getBuildingName,
+  getBuildingVisualHeight,
   getPlotForTile,
   STAFF_CATALOG,
 } from './game/catalog';
-import { gridToWorld, screenToGrid, setViewRotation } from './game/iso';
-import { isInBounds, tileKey } from './game/pathfinding';
+import {
+  gridToWorld,
+  isPointInIsoBox,
+  rectDepth,
+  screenToGrid,
+  setViewRotation,
+} from './game/iso';
+import { tileKey } from './game/pathfinding';
 import { renderPark } from './game/renderer';
 import { ParkSimulation } from './game/simulation';
 import { deleteSlotData, listSaveSlots } from './game/storage';
@@ -534,8 +541,8 @@ export default function App() {
           const len = Math.hypot(dx, dy);
           cam.x += (dx / len) * panSpeed * dt;
           cam.y += (dy / len) * panSpeed * dt;
-          cam.x = Math.max(-760, Math.min(760, cam.x));
-          cam.y = Math.max(-100, Math.min(760, cam.y));
+          cam.x = Math.max(-1200, Math.min(1200, cam.x));
+          cam.y = Math.max(-450, Math.min(950, cam.y));
         }
 
         sim.step(dt);
@@ -780,8 +787,44 @@ export default function App() {
     const { gx, gy } = screenToGrid(sx, sy, cameraRef.current, rect.width, rect.height);
     const tx = Math.floor(gx);
     const ty = Math.floor(gy);
-    if (!isInBounds(tx, ty)) return null;
+    if (!getPlotForTile(tx, ty, simRef.current?.unlockedPlots)) return null;
     return { x: tx, y: ty };
+  };
+
+  const pickBuildingAtScreenPos = (clientX: number, clientY: number) => {
+    const canvas = canvasRef.current;
+    const sim = simRef.current;
+    if (!canvas || !sim) return null;
+    const rect = canvas.getBoundingClientRect();
+    const sx = clientX - rect.left;
+    const sy = clientY - rect.top;
+    const cam = cameraRef.current;
+    const wx = (sx - rect.width / 2) / cam.zoom + cam.x;
+    const wy = (sy - rect.height / 2) / cam.zoom + cam.y;
+
+    const sorted = [...sim.buildings].sort(
+      (a, b) =>
+        rectDepth(b.x, b.y, b.width, b.height, cam.rotation) -
+        rectDepth(a.x, a.y, a.width, a.height, cam.rotation)
+    );
+
+    for (const b of sorted) {
+      if (
+        isPointInIsoBox(
+          wx,
+          wy,
+          b.x,
+          b.y,
+          b.width,
+          b.height,
+          getBuildingVisualHeight(b.kind),
+          cam.rotation
+        )
+      ) {
+        return b;
+      }
+    }
+    return null;
   };
 
   const applyToolAt = (tile: GridPoint, isContinuousDrag: boolean) => {
@@ -895,18 +938,19 @@ export default function App() {
       return;
     }
 
-    // 3. Check building footprint, litter, or locked land plot
+    // 3. Check 3D building visual bounds first (so clicking any part of a ride/shop works),
+    // then fall back to ground tile for litter or locked land plots
+    const hitBuilding = pickBuildingAtScreenPos(clientX, clientY);
+    if (hitBuilding) {
+      setRightDrawer('none');
+      sim.selection = { type: 'building', id: hitBuilding.id };
+      sound.playClick();
+      syncHud();
+      return;
+    }
+
     const tile = pickTileFromEvent(clientX, clientY);
     if (tile) {
-      const building = sim.getBuildingAt(tile.x, tile.y);
-      if (building) {
-        setRightDrawer('none');
-        sim.selection = { type: 'building', id: building.id };
-        sound.playClick();
-        syncHud();
-        return;
-      }
-
       if (sim.litter.has(tileKey(tile.x, tile.y))) {
         sim.cleanLitterAt(tile.x, tile.y);
         syncHud();
@@ -968,6 +1012,14 @@ export default function App() {
       p.mode = 'paint';
       const tile = pickTileFromEvent(e.clientX, e.clientY);
       if (tile) applyToolAt(tile, false);
+    } else if (toolRef.current === 'move' && !movingBuildingIdRef.current) {
+      p.mode = 'none';
+      const picked = pickBuildingAtScreenPos(e.clientX, e.clientY);
+      if (picked && picked.kind !== 'entrance') {
+        startMovingBuilding(picked.id);
+      } else {
+        sound.playError();
+      }
     } else {
       p.mode = 'none';
       const tile = pickTileFromEvent(e.clientX, e.clientY);
@@ -996,8 +1048,8 @@ export default function App() {
 
       const dx = centerX - pinchRef.current.centerX;
       const dy = centerY - pinchRef.current.centerY;
-      cam.x = Math.max(-760, Math.min(760, cam.x - dx / cam.zoom));
-      cam.y = Math.max(-100, Math.min(760, cam.y - dy / cam.zoom));
+      cam.x = Math.max(-1200, Math.min(1200, cam.x - dx / cam.zoom));
+      cam.y = Math.max(-450, Math.min(950, cam.y - dy / cam.zoom));
 
       pinchRef.current = { dist, centerX, centerY };
       hoverTileRef.current = null;
@@ -1017,8 +1069,8 @@ export default function App() {
 
     if (p.mode === 'pan') {
       const cam = cameraRef.current;
-      cam.x = Math.max(-760, Math.min(760, cam.x - dx / cam.zoom));
-      cam.y = Math.max(-100, Math.min(760, cam.y - dy / cam.zoom));
+      cam.x = Math.max(-1200, Math.min(1200, cam.x - dx / cam.zoom));
+      cam.y = Math.max(-450, Math.min(950, cam.y - dy / cam.zoom));
     } else if (p.mode === 'paint') {
       const tile = hoverTileRef.current;
       if (tile) applyToolAt(tile, true);

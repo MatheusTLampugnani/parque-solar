@@ -108,8 +108,8 @@ export function updateAllStaff(world: StaffWorldAdapter, simDt: number): void {
 
 function tryAssignUrgentTask(world: StaffWorldAdapter, member: StaffMember): boolean {
   const currTile: GridPoint = {
-    x: clamp(Math.floor(member.x), 0, GRID_SIZE - 1),
-    y: clamp(Math.floor(member.y), 0, GRID_SIZE - 1),
+    x: clamp(Math.floor(member.x), -12, GRID_SIZE + 11),
+    y: clamp(Math.floor(member.y), -12, GRID_SIZE - 1),
   };
 
   if (member.role === 'janitor') {
@@ -379,8 +379,8 @@ function completeStaffTask(world: StaffWorldAdapter, member: StaffMember): void 
 function assignPatrolRoute(world: StaffWorldAdapter, member: StaffMember): void {
   if (world.reachablePathList.length === 0) return;
   const currTile: GridPoint = {
-    x: clamp(Math.floor(member.x), 0, GRID_SIZE - 1),
-    y: clamp(Math.floor(member.y), 0, GRID_SIZE - 1),
+    x: clamp(Math.floor(member.x), -12, GRID_SIZE + 11),
+    y: clamp(Math.floor(member.y), -12, GRID_SIZE - 1),
   };
   const pick = world.reachablePathList[Math.floor(Math.random() * world.reachablePathList.length)];
   const pickK = tileKey(pick.x, pick.y);

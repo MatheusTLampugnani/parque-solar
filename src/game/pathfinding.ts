@@ -13,7 +13,7 @@ const DIRS: GridPoint[] = [
 ];
 
 export function isInBounds(x: number, y: number): boolean {
-  return x >= 0 && y >= 0 && x < GRID_SIZE && y < GRID_SIZE;
+  return x >= -12 && y >= -12 && x < GRID_SIZE + 12 && y < GRID_SIZE;
 }
 
 /**
