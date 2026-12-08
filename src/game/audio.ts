@@ -3,6 +3,11 @@ class SoundEngine {
   private muted = false;
   private lastCoinTime = 0;
   private pathPitchStep = 0;
+  private musicStarted = false;
+  private musicTimer: number | null = null;
+  private musicGain: GainNode | null = null;
+  private musicFilter: BiquadFilterNode | null = null;
+  private musicStep = 0;
 
   private ensureContext(): AudioContext | null {
     if (this.muted) return null;
@@ -18,18 +23,139 @@ class SoundEngine {
     return this.ctx;
   }
 
+  private ensureMusicBus(ctx: AudioContext): GainNode {
+    if (!this.musicGain || !this.musicFilter) {
+      const filter = ctx.createBiquadFilter();
+      filter.type = 'lowpass';
+      filter.frequency.value = 1150;
+      filter.Q.value = 0.7;
+
+      const gain = ctx.createGain();
+      gain.gain.value = this.muted ? 0 : 0.75;
+
+      filter.connect(gain);
+      gain.connect(ctx.destination);
+      this.musicFilter = filter;
+      this.musicGain = gain;
+    }
+    return this.musicFilter as unknown as GainNode;
+  }
+
+  public startMusic(): void {
+    if (typeof window === 'undefined') return;
+    this.musicStarted = true;
+    if (this.muted) return;
+
+    const ctx = this.ensureContext();
+    if (!ctx) return;
+    this.ensureMusicBus(ctx);
+
+    if (this.musicGain) {
+      this.musicGain.gain.setTargetAtTime(0.75, ctx.currentTime, 0.25);
+    }
+
+    if (this.musicTimer !== null) return;
+
+    // Gentle 4-chord sunny park progression (C -> Fmaj7 -> Am7 -> G6), 8 steps per chord
+    const chords: number[][] = [
+      [261.63, 329.63, 392.0], // C4, E4, G4
+      [174.61, 261.63, 329.63], // F3, C4, E4
+      [220.0, 261.63, 329.63], // A3, C4, E4
+      [196.0, 246.94, 329.63], // G3, B3, E4
+    ];
+    // Delicate pentatonic melody pattern (null = peaceful rest)
+    const melodyPattern: Array<number | null> = [
+      523.25, null, 659.25, 587.33, null, 523.25, 392.0, null,
+      440.0, null, 523.25, null, 659.25, 587.33, null, null,
+      523.25, 659.25, null, 783.99, null, 659.25, 523.25, null,
+      587.33, null, 493.88, null, 392.0, null, null, null,
+    ];
+
+    const tick = () => {
+      if (!this.musicStarted || this.muted || (typeof document !== 'undefined' && document.hidden)) {
+        return;
+      }
+      const c = this.ensureContext();
+      if (!c || c.state !== 'running') return;
+      this.ensureMusicBus(c);
+      if (!this.musicFilter) return;
+
+      const now = c.currentTime;
+      const step = this.musicStep % 32;
+
+      // Play warm pad chord at the start of each 8-step bar
+      if (step % 8 === 0) {
+        const chord = chords[Math.floor(step / 8) % chords.length];
+        for (const freq of chord) {
+          const osc = c.createOscillator();
+          const gain = c.createGain();
+          osc.type = 'sine';
+          osc.frequency.setValueAtTime(freq, now);
+          gain.gain.setValueAtTime(0.0001, now);
+          gain.gain.linearRampToValueAtTime(0.022, now + 0.7);
+          gain.gain.exponentialRampToValueAtTime(0.0008, now + 4.4);
+          osc.connect(gain);
+          gain.connect(this.musicFilter);
+          osc.start(now);
+          osc.stop(now + 4.5);
+        }
+      }
+
+      // Soft marimba-like melody note
+      const noteFreq = melodyPattern[step];
+      if (noteFreq) {
+        const osc = c.createOscillator();
+        const gain = c.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(noteFreq, now);
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(0.028, now + 0.03);
+        gain.gain.exponentialRampToValueAtTime(0.0008, now + 1.05);
+        osc.connect(gain);
+        gain.connect(this.musicFilter);
+        osc.start(now);
+        osc.stop(now + 1.1);
+      }
+
+      this.musicStep = (this.musicStep + 1) % 32;
+    };
+
+    tick();
+    this.musicTimer = window.setInterval(tick, 620);
+  }
+
+  public stopMusic(): void {
+    this.musicStarted = false;
+    if (this.musicTimer !== null) {
+      window.clearInterval(this.musicTimer);
+      this.musicTimer = null;
+    }
+    if (this.ctx && this.musicGain) {
+      this.musicGain.gain.setTargetAtTime(0, this.ctx.currentTime, 0.15);
+    }
+  }
+
   public isMuted(): boolean {
     return this.muted;
   }
 
   public setMuted(muted: boolean): void {
     this.muted = muted;
+    if (this.ctx && this.musicGain) {
+      this.musicGain.gain.setTargetAtTime(muted ? 0 : 0.75, this.ctx.currentTime, 0.15);
+    }
   }
 
   public toggleMute(): boolean {
     this.muted = !this.muted;
+    if (this.ctx && this.musicGain) {
+      this.musicGain.gain.setTargetAtTime(this.muted ? 0 : 0.75, this.ctx.currentTime, 0.15);
+    }
     if (!this.muted) {
       this.playClick();
+      if (this.musicStarted) {
+        this.startMusic();
+      }
     }
     return this.muted;
   }

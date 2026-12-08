@@ -1,9 +1,14 @@
-import React from 'react';
-import { TrendingDown, TrendingUp, X } from 'lucide-react';
-import { DailyFinanceRecord, HudSnapshot } from '../game/types';
+import React, { useState } from 'react';
+import { Minus, Plus, Sparkles, TrendingDown, TrendingUp, X } from 'lucide-react';
+import { ENTRANCE_PRICE_MAX, ENTRANCE_PRICE_MIN, getPriceFairnessLabel } from '../game/catalog';
+import { BuildableKind, DailyFinanceRecord, HudSnapshot } from '../game/types';
 
 interface FinancePanelProps {
   hud: HudSnapshot;
+  fairEntrancePrice: number;
+  onChangeEntrancePrice: (newPrice: number) => void;
+  onChangeGroupPrice: (kind: BuildableKind, newPrice: number) => void;
+  onApplyFairPricesAll: () => void;
   onClose: () => void;
 }
 
@@ -25,10 +30,22 @@ function getRecordTotals(r: DailyFinanceRecord): {
   return { income, expense, net: income - expense };
 }
 
-export const FinancePanel: React.FC<FinancePanelProps> = ({ hud, onClose }) => {
+export const FinancePanel: React.FC<FinancePanelProps> = ({
+  hud,
+  fairEntrancePrice,
+  onChangeEntrancePrice,
+  onChangeGroupPrice,
+  onApplyFairPricesAll,
+  onClose,
+}) => {
+  const [tab, setTab] = useState<'summary' | 'prices'>('summary');
   const today = hud.currentDayFinance;
   const totals = getRecordTotals(today);
   const fixedDailyCost = hud.dailyUpkeep + hud.dailyStaffWages;
+
+  const rideGroups = hud.priceGroups.filter((g) => g.category === 'ride');
+  const shopGroups = hud.priceGroups.filter((g) => g.category === 'shop');
+  const entranceTone = getPriceFairnessLabel(hud.entrancePrice, fairEntrancePrice);
 
   const chartDays = [...hud.financeHistory.slice(-7), today];
   const maxAbsNet = Math.max(
@@ -60,6 +77,107 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({ hud, onClose }) => {
           <X className="w-4 h-4" />
         </button>
       </div>
+
+      {/* Tab Switcher: Resumo | Preços */}
+      <div className="mt-3 grid grid-cols-2 gap-1 rounded-xl bg-[#EFE9DA] p-1">
+        <button
+          type="button"
+          onClick={() => setTab('summary')}
+          className={`park-btn h-8 rounded-lg text-xs font-bold cursor-pointer ${
+            tab === 'summary'
+              ? 'bg-[#FFFDF7] text-[#2B2A27] shadow-xs'
+              : 'text-[#6E695E] hover:text-[#2B2A27]'
+          }`}
+        >
+          Resumo
+        </button>
+        <button
+          type="button"
+          onClick={() => setTab('prices')}
+          className={`park-btn h-8 rounded-lg text-xs font-bold cursor-pointer ${
+            tab === 'prices'
+              ? 'bg-[#FFFDF7] text-[#2B2A27] shadow-xs'
+              : 'text-[#6E695E] hover:text-[#2B2A27]'
+          }`}
+        >
+          Preços ({hud.priceGroups.length + 1})
+        </button>
+      </div>
+
+      {tab === 'prices' ? (
+        <div className="mt-3 space-y-3">
+          <button
+            type="button"
+            onClick={onApplyFairPricesAll}
+            className="park-btn w-full h-9 rounded-xl bg-[#DCFCE7] hover:bg-[#BBF7D0] border border-[#86EFAC] text-[#15803D] text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>Ajustar tudo ao Preço Justo</span>
+          </button>
+
+          {/* Entrance Ticket */}
+          <div className="space-y-1.5">
+            <div className="text-[11px] font-bold uppercase tracking-wider text-[#6E695E]">
+              Portão Principal
+            </div>
+            <PriceControlRow
+              name="Entrada do Parque"
+              count={1}
+              price={hud.entrancePrice}
+              fairPrice={fairEntrancePrice}
+              minPrice={ENTRANCE_PRICE_MIN}
+              maxPrice={ENTRANCE_PRICE_MAX}
+              tone={entranceTone}
+              onChange={onChangeEntrancePrice}
+            />
+          </div>
+
+          {rideGroups.length > 0 && (
+            <div className="space-y-1.5 pt-2 border-t border-[#E6DFCE]">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#6E695E]">
+                Atrações ({rideGroups.length})
+              </div>
+              {rideGroups.map((g) => (
+                <PriceControlRow
+                  key={g.kind}
+                  name={g.name}
+                  count={g.count}
+                  price={g.price}
+                  fairPrice={g.fairPrice}
+                  minPrice={g.minPrice}
+                  maxPrice={g.maxPrice}
+                  dailyRevenue={g.dailyRevenue}
+                  tone={getPriceFairnessLabel(g.price, g.fairPrice)}
+                  onChange={(p) => onChangeGroupPrice(g.kind, p)}
+                />
+              ))}
+            </div>
+          )}
+
+          {shopGroups.length > 0 && (
+            <div className="space-y-1.5 pt-2 border-t border-[#E6DFCE]">
+              <div className="text-[11px] font-bold uppercase tracking-wider text-[#6E695E]">
+                Lojas e Serviços ({shopGroups.length})
+              </div>
+              {shopGroups.map((g) => (
+                <PriceControlRow
+                  key={g.kind}
+                  name={g.name}
+                  count={g.count}
+                  price={g.price}
+                  fairPrice={g.fairPrice}
+                  minPrice={g.minPrice}
+                  maxPrice={g.maxPrice}
+                  dailyRevenue={g.dailyRevenue}
+                  tone={getPriceFairnessLabel(g.price, g.fairPrice)}
+                  onChange={(p) => onChangeGroupPrice(g.kind, p)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      ) : (
+        <>
 
       {/* Today's Headline Balance */}
       <div className="mt-3 rounded-xl bg-[#F5EFE2] p-3 flex items-center justify-between">
@@ -171,7 +289,86 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({ hud, onClose }) => {
           </svg>
         </div>
       </div>
+        </>
+      )}
     </aside>
+  );
+};
+
+interface PriceControlRowProps {
+  name: string;
+  count: number;
+  price: number;
+  fairPrice: number;
+  minPrice: number;
+  maxPrice: number;
+  dailyRevenue?: number;
+  tone: { label: string; tone: 'good' | 'fair' | 'high' };
+  onChange: (newPrice: number) => void;
+}
+
+const PriceControlRow: React.FC<PriceControlRowProps> = ({
+  name,
+  count,
+  price,
+  fairPrice,
+  minPrice,
+  maxPrice,
+  dailyRevenue,
+  tone,
+  onChange,
+}) => {
+  const toneColor =
+    tone.tone === 'good'
+      ? 'text-[#15803D]'
+      : tone.tone === 'fair'
+        ? 'text-[#B45309]'
+        : 'text-[#DC2626]';
+
+  return (
+    <div className="rounded-xl bg-[#FAF6EC] border border-[#E6DFCE] px-2.5 py-2 flex items-center justify-between gap-2">
+      <div className="min-w-0">
+        <div className="text-xs font-bold text-[#2B2A27] truncate">
+          {name}{' '}
+          {count > 1 && (
+            <span className="font-mono-num text-[10.5px] font-semibold text-[#6E695E]">
+              (×{count})
+            </span>
+          )}
+        </div>
+        <div className="text-[10.5px] text-[#6E695E] flex items-center gap-1.5">
+          <span>Justo: R$ {fairPrice}</span>
+          <span className={`font-semibold ${toneColor}`}>· {tone.label}</span>
+          {dailyRevenue !== undefined && dailyRevenue > 0 && (
+            <span className="font-mono-num text-[#15803D]">· +R$ {dailyRevenue}</span>
+          )}
+        </div>
+      </div>
+
+      <div className="flex items-center gap-1 shrink-0">
+        <button
+          type="button"
+          onClick={() => onChange(Math.max(minPrice, price - 1))}
+          disabled={price <= minPrice}
+          aria-label={`Diminuir preço de ${name}`}
+          className="park-btn h-8 w-8 sm:h-7 sm:w-7 rounded-lg bg-[#EFE9DA] hover:bg-[#E2DAC7] disabled:opacity-40 text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
+        >
+          <Minus className="w-3.5 h-3.5" />
+        </button>
+        <span className="font-mono-num text-xs font-bold text-[#2B2A27] min-w-[44px] text-center">
+          R$ {price}
+        </span>
+        <button
+          type="button"
+          onClick={() => onChange(Math.min(maxPrice, price + 1))}
+          disabled={price >= maxPrice}
+          aria-label={`Aumentar preço de ${name}`}
+          className="park-btn h-8 w-8 sm:h-7 sm:w-7 rounded-lg bg-[#EFE9DA] hover:bg-[#E2DAC7] disabled:opacity-40 text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
+        >
+          <Plus className="w-3.5 h-3.5" />
+        </button>
+      </div>
+    </div>
   );
 };
 

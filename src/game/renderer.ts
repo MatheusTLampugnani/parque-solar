@@ -1,5 +1,6 @@
 import {
   BUILDING_CATALOG,
+  getBuildingVisualHeight,
   getEffectiveCapacity,
   getIslandBounds,
   getVisiblePlots,
@@ -25,6 +26,7 @@ import { ParkSimulation } from './simulation';
 import {
   BuildingInstance,
   BuildingRotation,
+  CameraRotation,
   CameraState,
   GridPoint,
   PathStyle,
@@ -46,7 +48,101 @@ export interface RenderOptions {
 
 interface DepthItem {
   depth: number;
+  minVx: number;
+  maxVx: number;
+  minVy: number;
+  maxVy: number;
   draw: (ctx: CanvasRenderingContext2D) => void;
+}
+
+function getRectViewBounds(
+  gx: number,
+  gy: number,
+  w: number,
+  h: number
+): { minVx: number; maxVx: number; minVy: number; maxVy: number } {
+  const p0 = gridToView(gx, gy);
+  const p1 = gridToView(gx + w, gy);
+  const p2 = gridToView(gx + w, gy + h);
+  const p3 = gridToView(gx, gy + h);
+  return {
+    minVx: Math.min(p0.vx, p1.vx, p2.vx, p3.vx),
+    maxVx: Math.max(p0.vx, p1.vx, p2.vx, p3.vx),
+    minVy: Math.min(p0.vy, p1.vy, p2.vy, p3.vy),
+    maxVy: Math.max(p0.vy, p1.vy, p2.vy, p3.vy),
+  };
+}
+
+function getPointViewBounds(
+  gx: number,
+  gy: number
+): { minVx: number; maxVx: number; minVy: number; maxVy: number } {
+  const { vx, vy } = gridToView(gx, gy);
+  return {
+    minVx: vx - 0.05,
+    maxVx: vx + 0.05,
+    minVy: vy - 0.05,
+    maxVy: vy + 0.05,
+  };
+}
+
+function sortDepthItems(items: DepthItem[]): DepthItem[] {
+  items.sort((a, b) => a.depth - b.depth);
+  const n = items.length;
+  if (n <= 1) return items;
+
+  const adj: number[][] = Array.from({ length: n }, () => []);
+  const inDegree = new Int32Array(n);
+  const EPS = 0.01;
+
+  for (let i = 0; i < n; i++) {
+    const a = items[i];
+    for (let j = i + 1; j < n; j++) {
+      const b = items[j];
+      const aBehindB = a.maxVx <= b.minVx + EPS || a.maxVy <= b.minVy + EPS;
+      const bBehindA = b.maxVx <= a.minVx + EPS || b.maxVy <= a.minVy + EPS;
+      if (aBehindB && !bBehindA) {
+        adj[i].push(j);
+        inDegree[j]++;
+      } else if (bBehindA && !aBehindB) {
+        adj[j].push(i);
+        inDegree[i]++;
+      }
+    }
+  }
+
+  const result: DepthItem[] = [];
+  const ready: number[] = [];
+  for (let i = 0; i < n; i++) {
+    if (inDegree[i] === 0) ready.push(i);
+  }
+
+  const visited = new Uint8Array(n);
+  while (ready.length > 0) {
+    // Pick smallest depth among ready nodes to preserve natural tie-break order
+    let bestPos = 0;
+    for (let k = 1; k < ready.length; k++) {
+      if (ready[k] < ready[bestPos]) bestPos = k;
+    }
+    const u = ready.splice(bestPos, 1)[0];
+    visited[u] = 1;
+    result.push(items[u]);
+
+    for (const v of adj[u]) {
+      inDegree[v]--;
+      if (inDegree[v] === 0) {
+        ready.push(v);
+      }
+    }
+  }
+
+  if (result.length < n) {
+    for (let i = 0; i < n; i++) {
+      if (!visited[i]) result.push(items[i]);
+    }
+  }
+
+  return result;
 }
 
 function easeOutBack(t: number): number {
@@ -256,8 +352,10 @@ export function renderPark(
   const items: DepthItem[] = [];
 
   for (const tree of sim.trees) {
+    const tb = getPointViewBounds(tree.x + 0.5, tree.y + 0.5);
     items.push({
       depth: gridDepth(tree.x + 0.5, tree.y + 0.5),
+      ...tb,
       draw: (c) => drawTree(c, tree, timeSec),
     });
   }
@@ -268,9 +366,11 @@ export function renderPark(
 
   for (const b of sim.buildings) {
     const depth = rectDepth(b.x, b.y, b.width, b.height);
+    const bb = getRectViewBounds(b.x, b.y, b.width, b.height);
     const isBeingMoved = b.id === movingBuildingId;
     items.push({
       depth,
+      ...bb,
       draw: (c) => {
         if (isBeingMoved) {
           c.save();
@@ -297,8 +397,10 @@ export function renderPark(
       queue: [],
     };
     const ghostDepth = rectDepth(ghost.x, ghost.y, ghost.width, ghost.height) + 0.02;
+    const gb = getRectViewBounds(ghost.x, ghost.y, ghost.width, ghost.height);
     items.push({
       depth: ghostDepth,
+      ...gb,
       draw: (c) => {
         c.save();
         c.globalAlpha = moveCheck.valid ? 0.8 : 0.45;
@@ -342,8 +444,10 @@ export function renderPark(
       maxStock: def.maxStock,
     };
     const ghostDepth = rectDepth(previewGhost.x, previewGhost.y, previewGhost.width, previewGhost.height) + 0.02;
+    const pgb = getRectViewBounds(previewGhost.x, previewGhost.y, previewGhost.width, previewGhost.height);
     items.push({
       depth: ghostDepth,
+      ...pgb,
       draw: (c) => {
         c.save();
         c.globalAlpha = check.valid ? 0.72 : 0.36;
@@ -356,22 +460,26 @@ export function renderPark(
   for (const v of sim.visitors) {
     if (v.state === 'USING_BUILDING') continue;
     const isSelected = sim.selection?.type === 'visitor' && sim.selection.id === v.id;
+    const vb = getPointViewBounds(v.x, v.y);
     items.push({
       depth: gridDepth(v.x, v.y),
+      ...vb,
       draw: (c) => drawVisitor(c, v, isSelected, timeSec, isRainy),
     });
   }
 
   for (const s of sim.staff) {
     const isSelected = sim.selection?.type === 'staff' && sim.selection.id === s.id;
+    const sb = getPointViewBounds(s.x, s.y);
     items.push({
       depth: gridDepth(s.x, s.y) + 0.02,
+      ...sb,
       draw: (c) => drawStaffMember(c, s, isSelected, timeSec),
     });
   }
 
-  items.sort((a, b) => a.depth - b.depth);
-  for (const item of items) {
+  const orderedItems = sortDepthItems(items);
+  for (const item of orderedItems) {
     item.draw(ctx);
   }
 
@@ -411,24 +519,7 @@ export function renderPark(
   // 8. Building status badges (Broken / Out of stock / Disconnected / Queue badge)
   for (const b of sim.buildings) {
     if (b.kind === 'entrance' || b.id === movingBuildingId || isSceneryKind(b.kind)) continue;
-    const baseZ =
-      b.kind === 'drop_tower'
-        ? 98
-        : b.kind === 'ferris_wheel'
-          ? 72
-          : b.kind === 'viking_ship'
-            ? 64
-            : b.kind === 'wave_swinger'
-              ? 58
-              : b.kind === 'roller_coaster'
-                ? 56
-                : b.kind === 'water_splash'
-                  ? 54
-                  : b.kind === 'cinema_4d'
-                    ? 46
-                    : b.kind === 'bumper_cars' || b.kind === 'haunted_house'
-                      ? 44
-                      : 36;
+    const baseZ = getBuildingVisualHeight(b.kind) + 6;
     const bob = Math.sin(timeSec * 4) * 2.5;
     const pos = gridToWorld(b.x + b.width * 0.5, b.y + b.height * 0.5, baseZ + bob);
 
@@ -1168,6 +1259,27 @@ function drawBuilding(
     case 'water_splash':
       drawWaterSplash(ctx, b);
       break;
+    case 'rainbow_slide':
+      drawRainbowSlide(ctx, b);
+      break;
+    case 'mirror_maze':
+      drawMirrorMaze(ctx, b);
+      break;
+    case 'samba_disc':
+      drawSambaDisc(ctx, b);
+      break;
+    case 'panoramic_tower':
+      drawPanoramicTower(ctx, b);
+      break;
+    case 'kamikaze':
+      drawKamikaze(ctx, b, effRot);
+      break;
+    case 'space_simulator':
+      drawSpaceSimulator(ctx, b);
+      break;
+    case 'mega_looping':
+      drawMegaLooping(ctx, b);
+      break;
     case 'food_stall':
       drawFoodStall(ctx, b);
       break;
@@ -1212,6 +1324,27 @@ function drawBuilding(
       break;
     case 'statue':
       drawStatue(ctx, b);
+      break;
+    case 'park_map':
+      drawParkMap(ctx, b, nightAlpha);
+      break;
+    case 'cherry_tree':
+      drawCherryTree(ctx, b, timeSec);
+      break;
+    case 'koi_pond':
+      drawKoiPond(ctx, b, timeSec);
+      break;
+    case 'festival_banners':
+      drawFestivalBanners(ctx, b, timeSec, nightAlpha);
+      break;
+    case 'garden_gazebo':
+      drawGardenGazebo(ctx, b);
+      break;
+    case 'sun_obelisk':
+      drawSunObelisk(ctx, b);
+      break;
+    case 'light_fountain':
+      drawLightFountain(ctx, b, timeSec, nightAlpha);
       break;
   }
 
@@ -2131,44 +2264,52 @@ function drawHauntedHouse(ctx: CanvasRenderingContext2D, b: BuildingInstance): v
 
 function drawCinema4D(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
   drawIsoBox(ctx, b.x + 0.08, b.y + 0.08, 1.84, 1.84, 0, 4, '#CBD5E1', '#94A3B8', '#64748B');
-  drawIsoBox(ctx, b.x + 0.16, b.y + 0.16, 1.68, 1.68, 4, 16, '#0F172A', '#1E293B', '#0F172A');
+  drawIsoBox(ctx, b.x + 0.16, b.y + 0.16, 1.68, 1.68, 4, 14, '#0F172A', '#1E293B', '#0F172A');
 
-  const top = gridToWorld(b.x + 1, b.y + 1, 20);
-  // Futuristic dome
-  ctx.fillStyle = '#0284C7';
+  const top = gridToWorld(b.x + 1, b.y + 1, 18);
+
+  // 3D hemisphere dome
+  ctx.fillStyle = '#0369A1';
   ctx.beginPath();
-  ctx.ellipse(top.x, top.y, 32, 16, 0, Math.PI, Math.PI * 2);
-  ctx.ellipse(top.x, top.y, 32, 14, 0, 0, Math.PI);
+  ctx.arc(top.x, top.y, 26, Math.PI, 0);
+  ctx.ellipse(top.x, top.y, 26, 11, 0, 0, Math.PI);
   ctx.fill();
 
-  // Neon cyan ring + animated marquee pulse
-  ctx.strokeStyle = '#38BDF8';
-  ctx.lineWidth = 2.4;
+  // Dome upper highlight
+  ctx.fillStyle = '#0EA5E9';
   ctx.beginPath();
-  ctx.ellipse(top.x, top.y + 1, 33, 15, 0, 0, Math.PI * 2);
+  ctx.arc(top.x - 4, top.y - 4, 16, Math.PI, 0);
+  ctx.ellipse(top.x - 4, top.y - 4, 16, 7, 0, 0, Math.PI);
+  ctx.fill();
+
+  // Neon cyan marquee ring
+  ctx.strokeStyle = '#38BDF8';
+  ctx.lineWidth = 2.2;
+  ctx.beginPath();
+  ctx.ellipse(top.x, top.y, 27, 12, 0, 0, Math.PI * 2);
   ctx.stroke();
 
   if (!b.broken) {
-    const beamAlpha = 0.25 + Math.abs(Math.sin(b.animPhase * 1.5)) * 0.35;
+    const beamAlpha = 0.22 + Math.abs(Math.sin(b.animPhase * 1.5)) * 0.3;
     ctx.fillStyle = `rgba(56, 189, 248, ${beamAlpha})`;
     ctx.beginPath();
-    ctx.moveTo(top.x - 10, top.y - 10);
-    ctx.lineTo(top.x - 24, top.y - 36);
-    ctx.lineTo(top.x - 8, top.y - 36);
+    ctx.moveTo(top.x - 8, top.y - 18);
+    ctx.lineTo(top.x - 22, top.y - 42);
+    ctx.lineTo(top.x - 6, top.y - 42);
     ctx.closePath();
     ctx.fill();
     ctx.beginPath();
-    ctx.moveTo(top.x + 10, top.y - 10);
-    ctx.lineTo(top.x + 8, top.y - 36);
-    ctx.lineTo(top.x + 24, top.y - 36);
+    ctx.moveTo(top.x + 8, top.y - 18);
+    ctx.lineTo(top.x + 6, top.y - 42);
+    ctx.lineTo(top.x + 22, top.y - 42);
     ctx.closePath();
     ctx.fill();
   }
 
   ctx.fillStyle = '#FFFDF7';
-  ctx.font = '700 8px "Plus Jakarta Sans", sans-serif';
+  ctx.font = '700 9px "Plus Jakarta Sans", sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText('4D', top.x, top.y - 2);
+  ctx.fillText('4D', top.x, top.y - 10);
 }
 
 function drawWaterSplash(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
@@ -2220,6 +2361,470 @@ function drawWaterSplash(ctx: CanvasRenderingContext2D, b: BuildingInstance): vo
       ctx.fill();
     }
   }
+}
+
+function drawRainbowSlide(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
+  drawIsoBox(ctx, b.x + 0.08, b.y + 0.08, 1.84, 1.84, 0, 4, '#FDE68A', '#F59E0B', '#D97706');
+  // Wooden launch tower
+  drawIsoBox(ctx, b.x + 0.22, b.y + 0.24, 0.76, 1.52, 4, 28, '#E6D5B8', '#C6AF89', '#A89069');
+  drawIsoBox(ctx, b.x + 0.16, b.y + 0.18, 0.88, 1.64, 32, 4, '#EC4899', '#DB2777', '#BE185D');
+
+  const colors = ['#EF4444', '#F59E0B', '#22C55E', '#3B82F6'];
+  for (let lane = 0; lane < 4; lane++) {
+    const ly = b.y + 0.36 + lane * 0.36;
+    const pTop = gridToWorld(b.x + 0.96, ly, 31);
+    const pBot = gridToWorld(b.x + 1.82, ly, 5);
+    ctx.strokeStyle = colors[lane];
+    ctx.lineWidth = 5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(pTop.x, pTop.y);
+    ctx.lineTo(pBot.x, pBot.y);
+    ctx.stroke();
+
+    if (!b.broken) {
+      const t = ((b.animPhase * 0.75 + lane * 0.27) % 1 + 1) % 1;
+      const rx = pTop.x + (pBot.x - pTop.x) * t;
+      const ry = pTop.y + (pBot.y - pTop.y) * t;
+      ctx.fillStyle = '#FFFDF7';
+      ctx.beginPath();
+      ctx.arc(rx, ry - 2, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+function drawMirrorMaze(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
+  drawIsoBox(ctx, b.x + 0.08, b.y + 0.08, 1.84, 1.84, 0, 4, '#FBCFE8', '#F472B6', '#DB2777');
+  drawIsoBox(ctx, b.x + 0.18, b.y + 0.18, 1.64, 1.64, 4, 18, '#FFF1F2', '#FDA4AF', '#FB7185');
+
+  const top = gridToWorld(b.x + 1, b.y + 1, 22);
+  // Circus tent canopy
+  ctx.fillStyle = '#E11D48';
+  ctx.beginPath();
+  ctx.ellipse(top.x, top.y, 40, 19, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#FFFDF7';
+  ctx.beginPath();
+  ctx.moveTo(top.x, top.y - 22);
+  ctx.lineTo(top.x - 16, top.y + 3);
+  ctx.lineTo(top.x + 16, top.y + 3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#F43F5E';
+  ctx.beginPath();
+  ctx.moveTo(top.x, top.y - 22);
+  ctx.lineTo(top.x - 38, top.y);
+  ctx.lineTo(top.x - 16, top.y + 3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(top.x, top.y - 22);
+  ctx.lineTo(top.x + 38, top.y);
+  ctx.lineTo(top.x + 16, top.y + 3);
+  ctx.closePath();
+  ctx.fill();
+
+  // Twinkling mirror star on top
+  const pulse = b.broken ? 0.5 : 0.8 + Math.sin(b.animPhase * 3) * 0.2;
+  ctx.fillStyle = `rgba(250, 204, 21, ${pulse})`;
+  ctx.beginPath();
+  ctx.arc(top.x, top.y - 24, 3.8, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawSambaDisc(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
+  drawIsoBox(ctx, b.x + 0.08, b.y + 0.08, 1.84, 1.84, 0, 5, '#312E81', '#1E1B4B', '#0F172A');
+  const center = gridToWorld(b.x + 1, b.y + 1, 6);
+  const bounce = b.broken ? 0 : Math.abs(Math.sin(b.animPhase * 1.4)) * 7;
+  const tilt = b.broken ? 0 : Math.sin(b.animPhase * 1.1) * 0.14;
+
+  ctx.save();
+  ctx.translate(center.x, center.y - 6 - bounce);
+  ctx.rotate(tilt);
+
+  // Glowing neon disc
+  ctx.fillStyle = '#9333EA';
+  ctx.strokeStyle = '#FACC15';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.ellipse(0, 0, 38, 18, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  const colors = ['#38BDF8', '#F472B6', '#FACC15', '#34D399', '#FB7185', '#A78BFA'];
+  for (let i = 0; i < 6; i++) {
+    const ang = b.animPhase + (i * Math.PI * 2) / 6;
+    const sx = Math.cos(ang) * 28;
+    const sy = Math.sin(ang) * 13;
+    ctx.fillStyle = colors[i];
+    ctx.beginPath();
+    ctx.arc(sx, sy - 3, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.fillStyle = '#FFFDF7';
+  ctx.beginPath();
+  ctx.ellipse(0, -3, 12, 6, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawPanoramicTower(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
+  drawIsoBox(ctx, b.x + 0.08, b.y + 0.08, 1.84, 1.84, 0, 5, '#CCFBF1', '#5EEAD4', '#0D9488');
+  const base = gridToWorld(b.x + 1, b.y + 1, 5);
+
+  // Sleek white/teal central mast
+  ctx.fillStyle = '#E2E8F0';
+  ctx.fillRect(base.x - 4.5, base.y - 72, 9, 72);
+  ctx.fillStyle = '#0D9488';
+  ctx.fillRect(base.x - 1.5, base.y - 72, 3, 72);
+
+  // Top beacon
+  const top = { x: base.x, y: base.y - 74 };
+  ctx.fillStyle = '#14B8A6';
+  ctx.beginPath();
+  ctx.ellipse(top.x, top.y, 11, 5.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#FACC15';
+  ctx.beginPath();
+  ctx.arc(top.x, top.y - 5, 3.5, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Slowly rising & rotating observation ring
+  const frac = b.broken ? 0.1 : 0.15 + 0.75 * (0.5 - 0.5 * Math.cos(b.animPhase * Math.PI * 2));
+  const gy = base.y - 12 - frac * 52;
+  ctx.fillStyle = '#0F766E';
+  ctx.strokeStyle = '#99F6E4';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(base.x, gy, 21, 10, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Glass windows spinning around ring
+  ctx.fillStyle = '#E0F2FE';
+  for (let i = 0; i < 4; i++) {
+    const ang = b.animPhase * 4 + (i * Math.PI) / 2;
+    const wx = base.x + Math.cos(ang) * 14;
+    const wy = gy + Math.sin(ang) * 5.5;
+    ctx.beginPath();
+    ctx.arc(wx, wy, 2.2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawKamikaze(ctx: CanvasRenderingContext2D, b: BuildingInstance, rot: CameraRotation): void {
+  drawIsoBox(ctx, b.x + 0.08, b.y + 0.08, 1.84, 1.84, 0, 5, '#E2E8F0', '#94A3B8', '#64748B');
+  const pivot = gridToWorld(b.x + 1, b.y + 1, 46);
+  const footL = gridToWorld(b.x + 0.35, b.y + 1, 5);
+  const footR = gridToWorld(b.x + 1.65, b.y + 1, 5);
+
+  // A-frame support legs
+  ctx.strokeStyle = '#475569';
+  ctx.lineWidth = 3.2;
+  ctx.beginPath();
+  ctx.moveTo(footL.x, footL.y);
+  ctx.lineTo(pivot.x, pivot.y);
+  ctx.lineTo(footR.x, footR.y);
+  ctx.stroke();
+
+  // Dual counter-rotating arms
+  const ang1 = b.broken ? 0.4 : b.animPhase;
+  const ang2 = b.broken ? -0.4 : -b.animPhase + Math.PI * 0.6;
+  const spanX = rot % 2 === 0 ? 18 : 30;
+  const drawArm = (ang: number, color: string) => {
+    const gx = pivot.x + Math.cos(ang) * spanX;
+    const gy = pivot.y + Math.sin(ang) * 26;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = 3.5;
+    ctx.beginPath();
+    ctx.moveTo(pivot.x, pivot.y);
+    ctx.lineTo(gx, gy);
+    ctx.stroke();
+
+    ctx.fillStyle = '#FACC15';
+    ctx.strokeStyle = '#1E293B';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(gx - 8, gy - 4, 16, 8, 3);
+    ctx.fill();
+    ctx.stroke();
+  };
+
+  drawArm(ang2, '#2563EB');
+  drawArm(ang1, '#E11D48');
+
+  ctx.fillStyle = '#FACC15';
+  ctx.beginPath();
+  ctx.arc(pivot.x, pivot.y, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawSpaceSimulator(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
+  drawIsoBox(ctx, b.x + 0.08, b.y + 0.08, 1.84, 1.84, 0, 5, '#334155', '#1E293B', '#0F172A');
+  const center = gridToWorld(b.x + 1, b.y + 1, 14);
+  const hover = b.broken ? 0 : Math.sin(b.animPhase * 2) * 3.5;
+
+  // Hydraulic legs
+  ctx.strokeStyle = '#64748B';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(center.x - 18, center.y + 8);
+  ctx.lineTo(center.x - 10, center.y - 4 - hover);
+  ctx.moveTo(center.x + 18, center.y + 8);
+  ctx.lineTo(center.x + 10, center.y - 4 - hover);
+  ctx.stroke();
+
+  // Silver futuristic capsule
+  ctx.fillStyle = '#CBD5E1';
+  ctx.strokeStyle = '#4F46E5';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.ellipse(center.x, center.y - 10 - hover, 28, 14, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Glowing cockpit visor
+  ctx.fillStyle = '#38BDF8';
+  ctx.beginPath();
+  ctx.ellipse(center.x + 6, center.y - 13 - hover, 12, 6, -0.15, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Thruster glow
+  if (!b.broken) {
+    ctx.fillStyle = 'rgba(99, 102, 241, 0.75)';
+    ctx.beginPath();
+    ctx.arc(center.x - 24, center.y - 6 - hover, 4.2 + Math.sin(b.animPhase * 6) * 1.4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawMegaLooping(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
+  drawIsoBox(ctx, b.x + 0.06, b.y + 0.06, 2.88, 2.88, 0, 4, '#CBD5E1', '#94A3B8', '#64748B');
+  const center = gridToWorld(b.x + 1.5, b.y + 1.5, 4);
+
+  // Outer coaster base ellipse
+  ctx.strokeStyle = '#E11D48';
+  ctx.lineWidth = 4.5;
+  ctx.beginPath();
+  ctx.ellipse(center.x, center.y - 8, 62, 30, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Vertical neon loop in center
+  ctx.strokeStyle = '#F43F5E';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.ellipse(center.x, center.y - 34, 18, 26, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.strokeStyle = '#FACC15';
+  ctx.lineWidth = 1.8;
+  ctx.beginPath();
+  ctx.ellipse(center.x, center.y - 34, 18, 26, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Animated train around outer + loop
+  const t = b.broken ? 0.25 : ((b.animPhase % 1) + 1) % 1;
+  const ang = t * Math.PI * 2;
+  const cx = center.x + Math.cos(ang) * 62;
+  const cy = center.y - 8 + Math.sin(ang) * 30;
+  ctx.fillStyle = '#FACC15';
+  ctx.strokeStyle = '#1E293B';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.arc(cx, cy, 4.5, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+}
+
+function drawParkMap(ctx: CanvasRenderingContext2D, b: BuildingInstance, nightAlpha: number): void {
+  const base = gridToWorld(b.x + 0.5, b.y + 0.5, 0);
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(base.x - 3, base.y - 18, 6, 18);
+  ctx.fillStyle = '#0EA5E9';
+  ctx.strokeStyle = '#FFFDF7';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.roundRect(base.x - 11, base.y - 28, 22, 14, 3);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#FACC15';
+  ctx.fillRect(base.x - 7, base.y - 24, 6, 6);
+  ctx.fillStyle = '#34D399';
+  ctx.fillRect(base.x + 1, base.y - 24, 6, 6);
+
+  if (nightAlpha > 0.1) {
+    ctx.fillStyle = `rgba(56, 189, 248, ${nightAlpha * 0.25})`;
+    ctx.beginPath();
+    ctx.arc(base.x, base.y - 21, 16, 0, Math.PI * 2);
+    ctx.fill();
+  }
+}
+
+function drawCherryTree(ctx: CanvasRenderingContext2D, b: BuildingInstance, timeSec: number): void {
+  const base = gridToWorld(b.x + 0.5, b.y + 0.5, 0);
+  const sway = Math.sin(timeSec * 1.4 + b.x) * 1.6;
+  ctx.fillStyle = '#7C4D2B';
+  ctx.fillRect(base.x - 2.6, base.y - 16, 5.2, 16);
+  ctx.fillStyle = '#F472B6';
+  ctx.beginPath();
+  ctx.arc(base.x + sway, base.y - 22, 12, 0, Math.PI * 2);
+  ctx.arc(base.x - 7 + sway, base.y - 18, 8, 0, Math.PI * 2);
+  ctx.arc(base.x + 7 + sway, base.y - 18, 8, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#FBCFE8';
+  ctx.beginPath();
+  ctx.arc(base.x - 2 + sway, base.y - 25, 6, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawKoiPond(ctx: CanvasRenderingContext2D, b: BuildingInstance, timeSec: number): void {
+  drawIsoBox(ctx, b.x + 0.08, b.y + 0.08, 1.84, 1.84, 0, 2, '#94A3B8', '#64748B', '#475569');
+  const center = gridToWorld(b.x + 1, b.y + 1, 2.5);
+  ctx.fillStyle = '#0284C7';
+  ctx.beginPath();
+  ctx.ellipse(center.x, center.y, 40, 19, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#38BDF8';
+  ctx.beginPath();
+  ctx.ellipse(center.x - 4, center.y - 2, 26, 11, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Lily pads & ripple
+  ctx.fillStyle = '#22C55E';
+  ctx.beginPath();
+  ctx.ellipse(center.x - 14, center.y + 2, 5.5, 2.8, 0, 0, Math.PI * 2);
+  ctx.ellipse(center.x + 14, center.y - 3, 5, 2.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  const ripple = (timeSec * 0.8) % 1;
+  ctx.strokeStyle = `rgba(224, 242, 254, ${1 - ripple})`;
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.ellipse(center.x + 2, center.y + 1, 6 + ripple * 12, 3 + ripple * 5, 0, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
+function drawFestivalBanners(
+  ctx: CanvasRenderingContext2D,
+  b: BuildingInstance,
+  timeSec: number,
+  nightAlpha: number
+): void {
+  const p1 = gridToWorld(b.x + 0.2, b.y + 0.5, 0);
+  const p2 = gridToWorld(b.x + 0.8, b.y + 0.5, 0);
+  ctx.strokeStyle = '#78716C';
+  ctx.lineWidth = 2.6;
+  ctx.beginPath();
+  ctx.moveTo(p1.x, p1.y);
+  ctx.lineTo(p1.x, p1.y - 26);
+  ctx.moveTo(p2.x, p2.y);
+  ctx.lineTo(p2.x, p2.y - 26);
+  ctx.stroke();
+
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.moveTo(p1.x, p1.y - 25);
+  ctx.quadraticCurveTo((p1.x + p2.x) / 2, (p1.y + p2.y) / 2 - 18, p2.x, p2.y - 25);
+  ctx.stroke();
+
+  const colors = ['#EF4444', '#FACC15', '#22C55E', '#38BDF8'];
+  for (let i = 0; i < 4; i++) {
+    const t = (i + 0.5) / 4;
+    const fx = p1.x + (p2.x - p1.x) * t;
+    const fy = p1.y + (p2.y - p1.y) * t - 24 + Math.sin(t * Math.PI) * 5;
+    ctx.fillStyle = colors[i];
+    ctx.beginPath();
+    ctx.moveTo(fx - 2.5, fy);
+    ctx.lineTo(fx + 2.5, fy);
+    ctx.lineTo(fx + Math.sin(timeSec * 3 + i) * 1.2, fy + 5.5);
+    ctx.closePath();
+    ctx.fill();
+
+    if (nightAlpha > 0.1) {
+      ctx.fillStyle = `rgba(253, 224, 71, ${nightAlpha * 0.45})`;
+      ctx.beginPath();
+      ctx.arc(fx, fy, 4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+}
+
+function drawGardenGazebo(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
+  drawIsoBox(ctx, b.x + 0.14, b.y + 0.14, 1.72, 1.72, 0, 4, '#E7E5E4', '#D6D3D1', '#A8A29E');
+  const corners = [
+    gridToWorld(b.x + 0.3, b.y + 0.3, 4),
+    gridToWorld(b.x + 1.7, b.y + 0.3, 4),
+    gridToWorld(b.x + 1.7, b.y + 1.7, 4),
+    gridToWorld(b.x + 0.3, b.y + 1.7, 4),
+  ];
+  ctx.strokeStyle = '#FFFDF7';
+  ctx.lineWidth = 2.6;
+  for (const c of corners) {
+    ctx.beginPath();
+    ctx.moveTo(c.x, c.y);
+    ctx.lineTo(c.x, c.y - 22);
+    ctx.stroke();
+  }
+  const top = gridToWorld(b.x + 1, b.y + 1, 26);
+  ctx.fillStyle = '#B45309';
+  ctx.beginPath();
+  ctx.ellipse(top.x, top.y, 34, 16, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#D97706';
+  ctx.beginPath();
+  ctx.moveTo(top.x, top.y - 18);
+  ctx.lineTo(top.x - 34, top.y);
+  ctx.lineTo(top.x + 34, top.y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#FACC15';
+  ctx.beginPath();
+  ctx.arc(top.x, top.y - 19, 3, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawSunObelisk(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
+  drawIsoBox(ctx, b.x + 0.18, b.y + 0.18, 0.64, 0.64, 0, 5, '#E2E8F0', '#CBD5E1', '#94A3B8');
+  drawIsoBox(ctx, b.x + 0.32, b.y + 0.32, 0.36, 0.36, 5, 24, '#FEF3C7', '#FDE68A', '#F59E0B');
+  const tip = gridToWorld(b.x + 0.5, b.y + 0.5, 29);
+  ctx.fillStyle = '#D97706';
+  ctx.beginPath();
+  ctx.moveTo(tip.x, tip.y - 11);
+  ctx.lineTo(tip.x - 7, tip.y);
+  ctx.lineTo(tip.x + 7, tip.y);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawLightFountain(
+  ctx: CanvasRenderingContext2D,
+  b: BuildingInstance,
+  timeSec: number,
+  nightAlpha: number
+): void {
+  drawIsoBox(ctx, b.x + 0.16, b.y + 0.16, 0.68, 0.68, 0, 5, '#334155', '#1E293B', '#0F172A');
+  const top = gridToWorld(b.x + 0.5, b.y + 0.5, 5);
+  const colors = ['#38BDF8', '#EC4899', '#FACC15', '#A855F7'];
+  const cIdx = Math.floor(timeSec * 1.5) % colors.length;
+  const glow = 0.35 + nightAlpha * 0.45;
+
+  ctx.fillStyle = colors[cIdx];
+  ctx.globalAlpha *= glow;
+  ctx.beginPath();
+  ctx.moveTo(top.x - 5, top.y);
+  ctx.lineTo(top.x - 18, top.y - 34);
+  ctx.lineTo(top.x + 18, top.y - 34);
+  ctx.lineTo(top.x + 5, top.y);
+  ctx.closePath();
+  ctx.fill();
+  ctx.globalAlpha /= glow;
+
+  ctx.fillStyle = '#FFFDF7';
+  ctx.beginPath();
+  ctx.arc(top.x, top.y - 2, 3.5, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 function drawIceCreamStall(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {

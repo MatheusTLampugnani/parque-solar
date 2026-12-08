@@ -70,6 +70,7 @@ import {
   ParkReview,
   Particle,
   PathStyle,
+  PriceGroupSummary,
   SaveDataV3,
   SelectionTarget,
   ServiceUpgradeKey,
@@ -1188,7 +1189,7 @@ export class ParkSimulation {
 
     if (b.x === gx && b.y === gy) {
       if (rotation !== undefined) b.rotation = rotation;
-      this.selection = { type: 'building', id: b.id };
+      this.selection = null;
       sound.playClick();
       return true;
     }
@@ -1231,7 +1232,7 @@ export class ParkSimulation {
     }
     b.builtAt = this.simTime;
 
-    this.selection = { type: 'building', id: b.id };
+    this.selection = null;
     this.recomputeConnectivity();
     this.recomputeRating();
 
@@ -1451,6 +1452,28 @@ export class ParkSimulation {
     } else {
       const def = BUILDING_CATALOG[b.kind];
       b.price = clamp(Math.round(newPrice), def.minPrice, def.maxPrice);
+    }
+    this.recomputeRating();
+  }
+
+  public setCategoryKindPrice(kind: BuildableKind, newPrice: number): void {
+    const def = BUILDING_CATALOG[kind];
+    const clamped = clamp(Math.round(newPrice), def.minPrice, def.maxPrice);
+    for (const b of this.buildings) {
+      if (b.kind === kind) {
+        b.price = clamped;
+      }
+    }
+    this.recomputeRating();
+  }
+
+  public applyFairPricesAll(): void {
+    const entrance = this.getEntrance();
+    entrance.price = clamp(this.getFairEntrancePrice(), ENTRANCE_PRICE_MIN, ENTRANCE_PRICE_MAX);
+    for (const b of this.buildings) {
+      if (b.kind === 'entrance') continue;
+      if (!isRideKind(b.kind) && !isShopKind(b.kind)) continue;
+      b.price = getEffectiveFairPrice(b.kind, b.level);
     }
     this.recomputeRating();
   }
@@ -1707,7 +1730,9 @@ export class ParkSimulation {
     }
 
     const spawnPt = startTile ?? { x: ENTRANCE_POS.x, y: ENTRANCE_POS.y };
-    const startingBudget = Math.round(88 + Math.random() * 88 - (freeSpawn ? 0 : entrance.price));
+    const startingBudget = Math.round(
+      88 + (this.parkLevel - 1) * 18 + Math.random() * 95 - (freeSpawn ? 0 : entrance.price)
+    );
 
     const visitor: Visitor = {
       id: this.genId('guest'),
@@ -1948,8 +1973,10 @@ export class ParkSimulation {
         isRideKind(b.kind) &&
         b.kind !== 'bumper_cars' &&
         b.kind !== 'teacups' &&
+        b.kind !== 'mirror_maze' &&
         b.kind !== 'haunted_house' &&
-        b.kind !== 'cinema_4d';
+        b.kind !== 'cinema_4d' &&
+        b.kind !== 'space_simulator';
       const rainRidePenalty =
         this.weather === 'rainy' && isOutdoorRide ? (v.hasUmbrella ? -8 : -22) : 0;
       const sunnySplashBonus =
@@ -2255,6 +2282,20 @@ export class ParkSimulation {
         b.animPhase += simDt * 1.4 * activeMult;
       } else if (b.kind === 'water_splash') {
         b.animPhase += simDt * 0.72 * activeMult;
+      } else if (b.kind === 'rainbow_slide') {
+        b.animPhase += simDt * 1.15 * activeMult;
+      } else if (b.kind === 'mirror_maze') {
+        b.animPhase += simDt * 1.4 * activeMult;
+      } else if (b.kind === 'samba_disc') {
+        b.animPhase += simDt * 1.9 * activeMult;
+      } else if (b.kind === 'panoramic_tower') {
+        b.animPhase += simDt * (b.currentRiders.length > 0 ? 0.38 : 0.16);
+      } else if (b.kind === 'kamikaze') {
+        b.animPhase += simDt * 1.6 * (b.currentRiders.length > 0 ? 1.35 : 0.45);
+      } else if (b.kind === 'space_simulator') {
+        b.animPhase += simDt * 1.5 * activeMult;
+      } else if (b.kind === 'mega_looping') {
+        b.animPhase += simDt * 0.48 * activeMult;
       }
 
       if (b.cycleTimer > 0) {
@@ -2305,8 +2346,10 @@ export class ParkSimulation {
             const isOutdoorRide =
               b.kind !== 'bumper_cars' &&
               b.kind !== 'teacups' &&
+              b.kind !== 'mirror_maze' &&
               b.kind !== 'haunted_house' &&
-              b.kind !== 'cinema_4d';
+              b.kind !== 'cinema_4d' &&
+              b.kind !== 'space_simulator';
             const weatherWearMult = this.weather === 'rainy' && isOutdoorRide ? 1.35 : 1;
             const wear =
               getEffectiveWearPerCycle(b.kind, b.level, this.serviceUpgrades) * weatherWearMult;
@@ -2811,6 +2854,46 @@ export class ParkSimulation {
     const missions = evaluateMissions(this, this.activeMissionIds);
     const claimableMissionCount = missions.filter((m) => m.completed).length;
 
+    const groupMap = new Map<
+      BuildableKind,
+      { count: number; totalPrice: number; totalFair: number; dailyRevenue: number }
+    >();
+    for (const b of this.buildings) {
+      if (b.kind === 'entrance') continue;
+      if (!isRideKind(b.kind) && !isShopKind(b.kind)) continue;
+      const prev = groupMap.get(b.kind) ?? {
+        count: 0,
+        totalPrice: 0,
+        totalFair: 0,
+        dailyRevenue: 0,
+      };
+      prev.count += 1;
+      prev.totalPrice += b.price;
+      prev.totalFair += getEffectiveFairPrice(b.kind, b.level);
+      prev.dailyRevenue += b.dailyRevenue;
+      groupMap.set(b.kind, prev);
+    }
+
+    const priceGroups: PriceGroupSummary[] = [];
+    for (const [kind, stats] of groupMap.entries()) {
+      const def = BUILDING_CATALOG[kind];
+      priceGroups.push({
+        kind,
+        name: def.name,
+        category: def.category === 'ride' ? 'ride' : 'shop',
+        count: stats.count,
+        price: Math.round(stats.totalPrice / stats.count),
+        minPrice: def.minPrice,
+        maxPrice: def.maxPrice,
+        fairPrice: Math.round(stats.totalFair / stats.count),
+        dailyRevenue: Math.round(stats.dailyRevenue),
+      });
+    }
+    priceGroups.sort((a, b) => {
+      if (a.category !== b.category) return a.category === 'ride' ? -1 : 1;
+      return a.name.localeCompare(b.name, 'pt-BR');
+    });
+
     return {
       gameMode: this.gameMode,
       activeSlot: this.activeSlot,
@@ -2845,6 +2928,7 @@ export class ParkSimulation {
       serviceUpgrades: { ...this.serviceUpgrades },
       currentDayFinance: { ...this.currentDayFinance },
       financeHistory: this.financeHistory.map((r) => ({ ...r })),
+      priceGroups,
       missions,
       claimableMissionCount,
       disconnectedCount,

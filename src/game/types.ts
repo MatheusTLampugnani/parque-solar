@@ -73,19 +73,26 @@ export interface SaveSlotSummary {
 
 export type BuildingKind =
   | 'entrance'
-  // Rides (12)
+  // Rides (19)
   | 'carousel'
   | 'teacups'
-  | 'ferris_wheel'
+  | 'rainbow_slide'
+  | 'mirror_maze'
   | 'mini_train'
+  | 'ferris_wheel'
   | 'bumper_cars'
   | 'wave_swinger'
+  | 'samba_disc'
   | 'haunted_house'
   | 'viking_ship'
+  | 'panoramic_tower'
   | 'cinema_4d'
   | 'drop_tower'
+  | 'kamikaze'
   | 'water_splash'
+  | 'space_simulator'
   | 'roller_coaster'
+  | 'mega_looping'
   // Services & Shops (7)
   | 'food_stall'
   | 'drink_stall'
@@ -94,15 +101,22 @@ export type BuildingKind =
   | 'pizzeria'
   | 'restroom'
   | 'trash_bin'
-  // Scenery / Paisagens (8)
+  // Scenery / Paisagens (15)
   | 'flower_bed'
   | 'park_tree'
   | 'bench'
   | 'hedge_fence'
+  | 'park_map'
   | 'lamp_post'
   | 'park_arch'
+  | 'cherry_tree'
+  | 'koi_pond'
   | 'fountain'
-  | 'statue';
+  | 'festival_banners'
+  | 'garden_gazebo'
+  | 'sun_obelisk'
+  | 'statue'
+  | 'light_fountain';
 
 export type BuildableKind = Exclude<BuildingKind, 'entrance'>;
 
@@ -334,6 +348,18 @@ export type SelectionTarget =
   | { type: 'plot'; id: string }
   | null;
 
+export interface PriceGroupSummary {
+  kind: BuildableKind;
+  name: string;
+  category: 'ride' | 'shop';
+  count: number;
+  price: number;
+  minPrice: number;
+  maxPrice: number;
+  fairPrice: number;
+  dailyRevenue: number;
+}
+
 export interface CameraState {
   x: number;
   y: number;
@@ -380,6 +406,7 @@ export interface HudSnapshot {
   serviceUpgrades: ServiceUpgrades;
   currentDayFinance: DailyFinanceRecord;
   financeHistory: DailyFinanceRecord[];
+  priceGroups: PriceGroupSummary[];
   missions: MissionProgress[];
   claimableMissionCount: number;
   disconnectedCount: number;

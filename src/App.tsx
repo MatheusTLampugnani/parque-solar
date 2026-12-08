@@ -96,7 +96,7 @@ export default function App() {
     lastX: number;
     lastY: number;
     dragged: boolean;
-    mode: 'none' | 'pan' | 'paint';
+    mode: 'none' | 'pan' | 'paint' | 'place' | 'move_drag';
     lastPaintedKey: string;
   }>({
     isDown: false,
@@ -109,8 +109,15 @@ export default function App() {
     mode: 'none',
     lastPaintedKey: '',
   });
+  const moveStartedOnDownRef = useRef(false);
   const activePointersRef = useRef<Map<number, { x: number; y: number }>>(new Map());
-  const pinchRef = useRef<{ dist: number; centerX: number; centerY: number } | null>(null);
+  const pinchRef = useRef<{
+    dist: number;
+    centerX: number;
+    centerY: number;
+    angle: number;
+    accumAngle: number;
+  } | null>(null);
 
   const [screen, setScreen] = useState<GameScreen>('TITLE_MENU');
   const [activeTool, setActiveTool] = useState<ToolId>('select');
@@ -292,6 +299,7 @@ export default function App() {
       setScreenMode('PLAYING');
       syncHud();
       sound.playBuildStructure();
+      sound.startMusic();
     },
     [centerCamera, refreshSlots, setScreenMode, syncHud]
   );
@@ -313,6 +321,7 @@ export default function App() {
       setScreenMode('PLAYING');
       syncHud();
       sound.playClick();
+      sound.startMusic();
     },
     [centerCamera, refreshSlots, setScreenMode, syncHud]
   );
@@ -386,6 +395,33 @@ export default function App() {
     },
     [syncHud]
   );
+
+  const handleChangeEntrancePrice = useCallback(
+    (newPrice: number) => {
+      const sim = simRef.current!;
+      const entrance = sim.getEntrance();
+      sim.setBuildingPrice(entrance.id, newPrice);
+      sound.playClick();
+      syncHud();
+    },
+    [syncHud]
+  );
+
+  const handleChangeGroupPrice = useCallback(
+    (kind: BuildableKind, newPrice: number) => {
+      simRef.current!.setCategoryKindPrice(kind, newPrice);
+      sound.playClick();
+      syncHud();
+    },
+    [syncHud]
+  );
+
+  const handleApplyFairPricesAll = useCallback(() => {
+    simRef.current!.applyFairPricesAll();
+    sound.playBuildStructure();
+    flashSaveFeedback('Todos os preços ajustados!');
+    syncHud();
+  }, [flashSaveFeedback, syncHud]);
 
   const handleRepairBuilding = useCallback(
     (buildingId: string) => {
@@ -1002,7 +1038,8 @@ export default function App() {
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       const centerX = (pts[0].x + pts[1].x) / 2;
       const centerY = (pts[0].y + pts[1].y) / 2;
-      pinchRef.current = { dist, centerX, centerY };
+      const angle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
+      pinchRef.current = { dist, centerX, centerY, angle, accumAngle: 0 };
       p.isDown = true;
       p.dragged = true;
       p.mode = 'none';
@@ -1029,18 +1066,29 @@ export default function App() {
       p.mode = 'paint';
       const tile = pickTileFromEvent(e.clientX, e.clientY);
       if (tile) applyToolAt(tile, false);
-    } else if (toolRef.current === 'move' && !movingBuildingIdRef.current) {
-      p.mode = 'none';
-      const picked = pickBuildingAtScreenPos(e.clientX, e.clientY);
-      if (picked && picked.kind !== 'entrance') {
-        startMovingBuilding(picked.id);
+    } else if (toolRef.current === 'move') {
+      if (!movingBuildingIdRef.current) {
+        const picked = pickBuildingAtScreenPos(e.clientX, e.clientY);
+        if (picked && picked.kind !== 'entrance') {
+          startMovingBuilding(picked.id);
+          moveStartedOnDownRef.current = true;
+          p.mode = 'move_drag';
+          hoverTileRef.current = pickTileFromEvent(e.clientX, e.clientY) ?? {
+            x: picked.x,
+            y: picked.y,
+          };
+        } else {
+          p.mode = 'none';
+          sound.playError();
+        }
       } else {
-        sound.playError();
+        moveStartedOnDownRef.current = false;
+        p.mode = 'move_drag';
+        hoverTileRef.current = pickTileFromEvent(e.clientX, e.clientY);
       }
     } else {
-      p.mode = 'none';
-      const tile = pickTileFromEvent(e.clientX, e.clientY);
-      if (tile) applyToolAt(tile, false);
+      p.mode = 'place';
+      hoverTileRef.current = pickTileFromEvent(e.clientX, e.clientY);
     }
   };
 
@@ -1056,6 +1104,7 @@ export default function App() {
       const dist = Math.hypot(pts[1].x - pts[0].x, pts[1].y - pts[0].y);
       const centerX = (pts[0].x + pts[1].x) / 2;
       const centerY = (pts[0].y + pts[1].y) / 2;
+      const angle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
       const cam = cameraRef.current;
 
       if (pinchRef.current.dist > 4) {
@@ -1068,7 +1117,18 @@ export default function App() {
       cam.x = Math.max(-1200, Math.min(1200, cam.x - dx / cam.zoom));
       cam.y = Math.max(-450, Math.min(950, cam.y - dy / cam.zoom));
 
-      pinchRef.current = { dist, centerX, centerY };
+      let deltaAngle = angle - pinchRef.current.angle;
+      if (deltaAngle > Math.PI) deltaAngle -= Math.PI * 2;
+      if (deltaAngle < -Math.PI) deltaAngle += Math.PI * 2;
+      let accumAngle = pinchRef.current.accumAngle + deltaAngle;
+
+      const TWIST_THRESHOLD = Math.PI / 4; // 45 degrees twist triggers a 90-degree isometric turn
+      if (Math.abs(accumAngle) >= TWIST_THRESHOLD) {
+        rotateTerrain(accumAngle > 0 ? 1 : -1);
+        accumAngle = 0;
+      }
+
+      pinchRef.current = { dist, centerX, centerY, angle, accumAngle };
       hoverTileRef.current = null;
       return;
     }
@@ -1121,18 +1181,29 @@ export default function App() {
 
     if (!p.isDown) return;
 
-    if (!p.dragged) {
-      if (p.button === 2) {
-        if (movingBuildingIdRef.current) {
-          cancelMoving();
-        } else if (toolRef.current !== 'select') {
-          setTool('select');
+    if (p.button === 2 && !p.dragged) {
+      if (movingBuildingIdRef.current) {
+        cancelMoving();
+      } else if (toolRef.current !== 'select') {
+        setTool('select');
+      }
+    } else if (p.button === 0) {
+      if (p.mode === 'place') {
+        const tile = pickTileFromEvent(e.clientX, e.clientY) ?? hoverTileRef.current;
+        if (tile) applyToolAt(tile, false);
+        if (e.pointerType === 'touch') hoverTileRef.current = null;
+      } else if (p.mode === 'move_drag') {
+        if (!moveStartedOnDownRef.current || p.dragged) {
+          const tile = pickTileFromEvent(e.clientX, e.clientY) ?? hoverTileRef.current;
+          if (tile) applyToolAt(tile, false);
         }
-      } else if (p.button === 0 && toolRef.current === 'select') {
+        if (e.pointerType === 'touch') hoverTileRef.current = null;
+      } else if (!p.dragged && toolRef.current === 'select') {
         selectAtScreenPos(e.clientX, e.clientY);
       }
     }
 
+    moveStartedOnDownRef.current = false;
     p.isDown = false;
     p.mode = 'none';
   };
@@ -1359,7 +1430,14 @@ export default function App() {
           />
 
           {rightDrawer === 'finance' && !hasInspectorOpen && (
-            <FinancePanel hud={hud} onClose={() => setRightDrawer('none')} />
+            <FinancePanel
+              hud={hud}
+              fairEntrancePrice={fairEntrancePrice}
+              onChangeEntrancePrice={handleChangeEntrancePrice}
+              onChangeGroupPrice={handleChangeGroupPrice}
+              onApplyFairPricesAll={handleApplyFairPricesAll}
+              onClose={() => setRightDrawer('none')}
+            />
           )}
 
           {rightDrawer === 'missions' && !hasInspectorOpen && (
