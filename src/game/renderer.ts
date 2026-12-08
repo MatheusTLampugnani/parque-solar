@@ -1,7 +1,8 @@
 import {
   BUILDING_CATALOG,
   getEffectiveCapacity,
-  GRID_SIZE,
+  getIslandBounds,
+  getVisiblePlots,
   isRideKind,
   isSceneryKind,
   isShopKind,
@@ -13,10 +14,10 @@ import {
   drawIsoBox,
   drawIsoDiamond,
   gridDepth,
+  gridToView,
   gridToWorld,
   rectDepth,
   setViewRotation,
-  viewTileToGrid,
   viewToWorld,
 } from './iso';
 import { tileKey } from './pathfinding';
@@ -207,7 +208,7 @@ export function renderPark(
   ctx.translate(-camera.x, -camera.y);
 
   // 2. Sculpted diorama cliff base skirt
-  drawDioramaIslandBase(ctx);
+  drawDioramaIslandBase(ctx, sim);
 
   // 3. Meadow grass tiles (unlocked vs locked plots) + paths + litter on ground
   const showBuildGrid = tool !== 'select';
@@ -618,11 +619,22 @@ function drawCoverageRing(
   ctx.restore();
 }
 
-function drawDioramaIslandBase(ctx: CanvasRenderingContext2D): void {
+function drawDioramaIslandBase(ctx: CanvasRenderingContext2D, sim: ParkSimulation): void {
+  const visiblePlots = sim.isDemoMode ? LAND_PLOTS : getVisiblePlots(sim.unlockedPlots);
+  const { minX, maxX, minY, maxY } = getIslandBounds(visiblePlots);
+  const c0 = gridToView(minX, minY);
+  const c1 = gridToView(maxX, minY);
+  const c2 = gridToView(maxX, maxY);
+  const c3 = gridToView(minX, maxY);
+  const minVx = Math.min(c0.vx, c1.vx, c2.vx, c3.vx);
+  const maxVx = Math.max(c0.vx, c1.vx, c2.vx, c3.vx);
+  const minVy = Math.min(c0.vy, c1.vy, c2.vy, c3.vy);
+  const maxVy = Math.max(c0.vy, c1.vy, c2.vy, c3.vy);
+
   const depthPx = 28;
-  const pLeft = viewToWorld(0, GRID_SIZE, 0);
-  const pBottom = viewToWorld(GRID_SIZE, GRID_SIZE, 0);
-  const pRight = viewToWorld(GRID_SIZE, 0, 0);
+  const pLeft = viewToWorld(minVx, maxVy, 0);
+  const pBottom = viewToWorld(maxVx, maxVy, 0);
+  const pRight = viewToWorld(maxVx, minVy, 0);
 
   ctx.save();
   ctx.beginPath();
@@ -678,33 +690,35 @@ function drawGroundAndPaths(
   sim: ParkSimulation,
   showGrid: boolean
 ): void {
-  for (let vx = 0; vx < GRID_SIZE; vx++) {
-    for (let vy = 0; vy < GRID_SIZE; vy++) {
-      const { gx, gy } = viewTileToGrid(vx, vy);
-      const k = tileKey(gx, gy);
-      const isPath = sim.paths.has(k);
-      const checker = (gx + gy) % 2 === 0;
-      const unlocked = sim.isDemoMode || sim.isTileUnlocked(gx, gy);
+  const visiblePlots = sim.isDemoMode ? LAND_PLOTS : getVisiblePlots(sim.unlockedPlots);
+  for (const plot of visiblePlots) {
+    const unlocked = sim.isDemoMode || sim.unlockedPlots.has(plot.id);
+    for (let gx = plot.x; gx < plot.x + plot.width; gx++) {
+      for (let gy = plot.y; gy < plot.y + plot.height; gy++) {
+        const k = tileKey(gx, gy);
+        const isPath = sim.paths.has(k);
+        const checker = (((gx + gy) % 2) + 2) % 2 === 0;
 
-      drawIsoDiamond(ctx, gx, gy, 1, 1, 0);
-      if (unlocked) {
-        ctx.fillStyle = checker ? '#7EC953' : '#74BF4B';
-      } else {
-        ctx.fillStyle = checker ? '#5D9B43' : '#55913C';
-      }
-      ctx.fill();
+        drawIsoDiamond(ctx, gx, gy, 1, 1, 0);
+        if (unlocked) {
+          ctx.fillStyle = checker ? '#7EC953' : '#74BF4B';
+        } else {
+          ctx.fillStyle = checker ? '#5D9B43' : '#55913C';
+        }
+        ctx.fill();
 
-      if (showGrid && unlocked) {
-        ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
-        ctx.lineWidth = 0.85;
-        ctx.stroke();
-      }
+        if (showGrid && unlocked) {
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.24)';
+          ctx.lineWidth = 0.85;
+          ctx.stroke();
+        }
 
-      if (isPath) {
-        drawPathTile(ctx, gx, gy, sim);
-        const litterCount = sim.litter.get(k);
-        if (litterCount && litterCount > 0) {
-          drawLitterOnTile(ctx, gx, gy, litterCount);
+        if (isPath) {
+          drawPathTile(ctx, gx, gy, sim);
+          const litterCount = sim.litter.get(k);
+          if (litterCount && litterCount > 0) {
+            drawLitterOnTile(ctx, gx, gy, litterCount);
+          }
         }
       }
     }
@@ -718,7 +732,7 @@ function drawLockedPlotOverlays(
   hoverTile: GridPoint | null
 ): void {
   if (sim.isDemoMode) return;
-  for (const plot of LAND_PLOTS) {
+  for (const plot of getVisiblePlots(sim.unlockedPlots)) {
     if (sim.unlockedPlots.has(plot.id)) continue;
     const isSelected = sim.selection?.type === 'plot' && sim.selection.id === plot.id;
     const isHovered =
@@ -760,7 +774,7 @@ function drawLockedPlotPlaques(
   tool: ToolId,
   hoverTile: GridPoint | null
 ): void {
-  for (const plot of LAND_PLOTS) {
+  for (const plot of getVisiblePlots(sim.unlockedPlots)) {
     if (sim.unlockedPlots.has(plot.id)) continue;
     const isSelected = sim.selection?.type === 'plot' && sim.selection.id === plot.id;
     const isHovered =
