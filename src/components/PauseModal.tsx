@@ -1,11 +1,17 @@
 import React, { useState } from 'react';
-import { Home, Play, RotateCcw, Save, Volume2, VolumeX } from 'lucide-react';
+import { Cloud, CloudOff, Home, LogOut, Play, RotateCcw, Save, Volume2, VolumeX } from 'lucide-react';
 import { GameMode } from '../game/types';
+import { CloudUserInfo } from './TitleScreen';
 
 interface PauseModalProps {
   activeSlot: number;
   gameMode: GameMode;
   muted: boolean;
+  cloudEnabled?: boolean;
+  cloudUser?: CloudUserInfo | null;
+  cloudSyncing?: boolean;
+  onSignInGoogle?: () => void;
+  onSignOutCloud?: () => void;
   onResume: () => void;
   onSave: () => void;
   onToggleMute: () => void;
@@ -17,6 +23,11 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   activeSlot,
   gameMode,
   muted,
+  cloudEnabled = false,
+  cloudUser = null,
+  cloudSyncing = false,
+  onSignInGoogle,
+  onSignOutCloud,
   onResume,
   onSave,
   onToggleMute,
@@ -34,6 +45,60 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             Espaço {activeSlot} · {gameMode === 'sandbox' ? 'Modo Livre' : 'Modo Carreira'} — salvo automaticamente a cada 30s.
           </p>
         </div>
+
+        {cloudEnabled && (
+          <div
+            className={`rounded-xl px-3 py-2.5 border flex items-center justify-between gap-2 ${
+              cloudUser
+                ? 'bg-[#F0FDF4] border-[#86EFAC]'
+                : 'bg-[#FAF6EC] border-[#D7CEBC]'
+            }`}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              {cloudUser ? (
+                <Cloud className="w-4 h-4 text-[#15803D] shrink-0" />
+              ) : (
+                <CloudOff className="w-4 h-4 text-[#8A8375] shrink-0" />
+              )}
+              <div className="min-w-0">
+                <div className="text-xs font-bold text-[#2B2A27] truncate">
+                  {cloudUser
+                    ? cloudUser.email || cloudUser.name || 'Conta Google conectada'
+                    : 'Não conectado ao Google'}
+                </div>
+                <div className="text-[11px] text-[#6E695E] truncate">
+                  {cloudUser
+                    ? cloudSyncing
+                      ? 'Sincronizando na nuvem...'
+                      : 'Save sincronizado na nuvem'
+                    : 'Progresso salvo apenas neste aparelho'}
+                </div>
+              </div>
+            </div>
+            {cloudUser ? (
+              onSignOutCloud && (
+                <button
+                  type="button"
+                  onClick={onSignOutCloud}
+                  className="park-btn h-8 px-2.5 rounded-lg hover:bg-[#DCFCE7] text-[#15803D] text-xs font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sair</span>
+                </button>
+              )
+            ) : (
+              onSignInGoogle && (
+                <button
+                  type="button"
+                  onClick={onSignInGoogle}
+                  className="park-btn h-8 px-2.5 rounded-lg bg-[#FFFDF7] hover:bg-[#EFE9DA] border border-[#D7CEBC] text-[#2B2A27] text-xs font-bold shrink-0 cursor-pointer"
+                >
+                  Entrar
+                </button>
+              )
+            )}
+          </div>
+        )}
 
         <div className="flex flex-col gap-2.5 landscape-short:grid landscape-short:grid-cols-2 landscape-short:gap-2">
           <button

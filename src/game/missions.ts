@@ -275,6 +275,142 @@ export const MISSION_CATALOG: MissionDef[] = [
     minLevel: 6,
     evaluate: (sim) => sim.unlockedPlots.size,
   },
+  {
+    id: 'food_court_tables',
+    title: 'Área de Convivência',
+    description: 'Coloque 4 Mesas com Cadeiras ou Mesas com Guarda-Sol na praça de alimentação.',
+    target: 4,
+    rewardMoney: 260,
+    rewardXp: 85,
+    minLevel: 1,
+    evaluate: (sim) =>
+      sim.buildings.filter(
+        (b) => b.kind === 'picnic_table' || b.kind === 'food_court_umbrella'
+      ).length,
+  },
+  {
+    id: 'path_network_45',
+    title: 'Avenidas do Parque',
+    description: 'Construa 45 blocos de caminho conectando suas áreas.',
+    target: 45,
+    rewardMoney: 240,
+    rewardXp: 80,
+    minLevel: 1,
+    evaluate: (sim) => sim.paths.size,
+  },
+  {
+    id: 'welcome_120_guests',
+    title: 'Destino Popular',
+    description: 'Receba 120 visitantes no parque desde a abertura.',
+    target: 120,
+    rewardMoney: 480,
+    rewardXp: 150,
+    minLevel: 2,
+    evaluate: (sim) => sim.totalEntered,
+  },
+  {
+    id: 'service_upgrade_2',
+    title: 'Gestão Profissional',
+    description: 'Compre 2 níveis de melhorias de serviço na aba Equipe.',
+    target: 2,
+    rewardMoney: 520,
+    rewardXp: 165,
+    minLevel: 3,
+    evaluate: (sim) =>
+      sim.serviceUpgrades.logistics +
+      sim.serviceUpgrades.maintenance +
+      sim.serviceUpgrades.training,
+  },
+  {
+    id: 'hire_team_4',
+    title: 'Equipe Completa',
+    description: 'Tenha pelo menos 4 funcionários contratados trabalhando no parque.',
+    target: 4,
+    rewardMoney: 620,
+    rewardXp: 190,
+    minLevel: 3,
+    evaluate: (sim) => sim.staff.length,
+  },
+  {
+    id: 'shops_6',
+    title: 'Gastronomia Variada',
+    description: 'Tenha 6 lojas conectadas e com estoque no parque.',
+    target: 6,
+    rewardMoney: 680,
+    rewardXp: 210,
+    minLevel: 4,
+    evaluate: (sim) =>
+      sim.buildings.filter((b) => b.connected && isShopKind(b.kind) && b.stock > 0).length,
+  },
+  {
+    id: 'seven_ride_types',
+    title: 'Catálogo Completo',
+    description: 'Tenha 7 tipos diferentes de atrações conectadas ao mesmo tempo.',
+    target: 7,
+    rewardMoney: 980,
+    rewardXp: 290,
+    minLevel: 4,
+    evaluate: (sim) =>
+      new Set(
+        sim.buildings
+          .filter((b) => b.connected && isRideKind(b.kind))
+          .map((b) => b.kind)
+      ).size,
+  },
+  {
+    id: 'max_level_building',
+    title: 'Atração Nível Máximo',
+    description: 'Evolua 1 atração ou loja até o Nível 3 no inspetor.',
+    target: 1,
+    rewardMoney: 1050,
+    rewardXp: 310,
+    minLevel: 4,
+    evaluate: (sim) =>
+      sim.buildings.filter((b) => b.kind !== 'entrance' && b.level >= 3).length,
+  },
+  {
+    id: 'rating_90',
+    title: 'Parque Cinco Estrelas',
+    description: 'Alcance satisfação geral de 90/100 no parque.',
+    target: 90,
+    rewardMoney: 1250,
+    rewardXp: 360,
+    minLevel: 5,
+    evaluate: (sim) => sim.getParkRating(),
+  },
+  {
+    id: 'total_uses_600',
+    title: 'Fenômeno de Bilheteria',
+    description: 'Atinja 600 embarques somando todas as atrações do parque.',
+    target: 600,
+    rewardMoney: 1450,
+    rewardXp: 420,
+    minLevel: 5,
+    evaluate: (sim) =>
+      sim.buildings
+        .filter((b) => b.kind !== 'entrance' && isRideKind(b.kind))
+        .reduce((acc, b) => acc + b.totalUses, 0),
+  },
+  {
+    id: 'total_rides_10',
+    title: 'Mega Parque Solar',
+    description: 'Tenha 10 atrações conectadas funcionando ao mesmo tempo.',
+    target: 10,
+    rewardMoney: 1950,
+    rewardXp: 520,
+    minLevel: 6,
+    evaluate: (sim) => sim.getConnectedRideCount(),
+  },
+  {
+    id: 'outer_plot_3',
+    title: 'Império da Diversão',
+    description: 'Desbloqueie 12 terrenos no total (3 no Setor Externo).',
+    target: 12,
+    rewardMoney: 2800,
+    rewardXp: 700,
+    minLevel: 6,
+    evaluate: (sim) => sim.unlockedPlots.size,
+  },
 ];
 
 export function evaluateMissions(

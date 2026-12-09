@@ -1411,6 +1411,8 @@ export default function App() {
             reviewsOpen={rightDrawer === 'reviews'}
             staffOpen={rightDrawer === 'staff'}
             saveFeedback={saveFeedback}
+            cloudEnabled={isSupabaseConfigured}
+            cloudUser={cloudUser}
             onSetSpeed={handleSetSpeed}
             onOpenEntrance={handleOpenEntrance}
             onToggleFinance={() => handleToggleDrawer('finance')}
@@ -1677,6 +1679,11 @@ export default function App() {
           activeSlot={hud.activeSlot}
           gameMode={hud.gameMode}
           muted={muted}
+          cloudEnabled={isSupabaseConfigured}
+          cloudUser={cloudUser}
+          cloudSyncing={cloudSyncing}
+          onSignInGoogle={() => void handleSignInGoogle()}
+          onSignOutCloud={() => void handleSignOutCloud()}
           onResume={() => {
             sound.playClick();
             setScreenMode('PLAYING');
