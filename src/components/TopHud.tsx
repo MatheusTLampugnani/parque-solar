@@ -310,16 +310,22 @@ export const TopHud: React.FC<TopHudProps> = ({
                     : 'Não conectado ao Google (save apenas local)'
                 }
                 aria-label={cloudUser ? 'Conectado ao Google' : 'Não conectado ao Google'}
-                className={`park-btn h-9 w-8 landscape-short:h-7 landscape-short:w-7 rounded-lg landscape-short:rounded-md inline-flex items-center justify-center cursor-pointer shrink-0 ${
+                className={`park-btn h-9 px-2 landscape-short:h-7 landscape-short:px-1.5 rounded-lg landscape-short:rounded-md inline-flex items-center gap-1 cursor-pointer shrink-0 text-[10px] font-bold ${
                   cloudUser
-                    ? 'bg-[#DCFCE7] text-[#15803D]'
-                    : 'bg-[#EFE9DA] text-[#8A8375]'
+                    ? 'bg-[#DCFCE7] text-[#15803D] border border-[#86EFAC]'
+                    : 'bg-[#EFE9DA] text-[#6E695E]'
                 }`}
               >
                 {cloudUser ? (
-                  <Cloud className="w-3.5 h-3.5" />
+                  <>
+                    <Cloud className="w-3.5 h-3.5 shrink-0" />
+                    <span>Nuvem</span>
+                  </>
                 ) : (
-                  <CloudOff className="w-3.5 h-3.5" />
+                  <>
+                    <CloudOff className="w-3.5 h-3.5 shrink-0" />
+                    <span>Local</span>
+                  </>
                 )}
               </button>
             )}
@@ -374,9 +380,9 @@ export const TopHud: React.FC<TopHudProps> = ({
               <button
                 type="button"
                 onClick={onOpenMenu}
-                className={`park-btn h-9 landscape-short:h-7 px-2 landscape-short:px-1.5 rounded-lg landscape-short:rounded-md inline-flex items-center gap-1 text-xs font-semibold cursor-pointer shrink-0 ${
+                className={`park-btn h-9 landscape-short:h-7 px-2.5 landscape-short:px-1.5 rounded-lg landscape-short:rounded-md inline-flex items-center gap-1.5 text-xs font-bold cursor-pointer shrink-0 ${
                   cloudUser
-                    ? 'bg-[#DCFCE7] hover:bg-[#BBF7D0] text-[#15803D]'
+                    ? 'bg-[#DCFCE7] hover:bg-[#BBF7D0] text-[#15803D] border border-[#86EFAC]'
                     : 'bg-[#F6F1E4] hover:bg-[#ECE4D2] text-[#7A7468]'
                 }`}
                 title={
@@ -386,12 +392,12 @@ export const TopHud: React.FC<TopHudProps> = ({
                 }
               >
                 {cloudUser ? (
-                  <Cloud className="w-3.5 h-3.5" />
+                  <Cloud className="w-3.5 h-3.5 shrink-0" />
                 ) : (
-                  <CloudOff className="w-3.5 h-3.5" />
+                  <CloudOff className="w-3.5 h-3.5 shrink-0" />
                 )}
-                <span className="hidden xl:inline landscape-short:hidden">
-                  {cloudUser ? 'Google' : 'Local'}
+                <span className="landscape-short:hidden">
+                  {cloudUser ? 'Nuvem' : 'Local'}
                 </span>
               </button>
             )}
@@ -399,7 +405,7 @@ export const TopHud: React.FC<TopHudProps> = ({
               type="button"
               onClick={onSave}
               className="park-btn h-9 landscape-short:h-7 px-2 landscape-short:px-1.5 rounded-lg landscape-short:rounded-md hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27]"
-              title="Salvar progresso no navegador"
+              title={cloudUser ? 'Salvar progresso na nuvem e no navegador' : 'Salvar progresso localmente'}
             >
               <Save className="w-4 h-4 landscape-short:w-3.5 landscape-short:h-3.5 text-[#22A06B]" />
               <span className="hidden xl:inline landscape-short:hidden">Salvar</span>
