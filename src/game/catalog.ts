@@ -6,9 +6,11 @@ import {
   ParkEventKind,
   ParkLevelDef,
   PathStyle,
+  ResearchKey,
   ServiceUpgradeKey,
   ServiceUpgrades,
   StaffRole,
+  ThematicZoneId,
 } from './types';
 
 export const GRID_SIZE = 18;
@@ -263,23 +265,23 @@ export const PARK_EVENTS_CATALOG: Record<
 > = {
   busy_weekend: {
     kind: 'busy_weekend',
-    title: 'Fim de Semana Movimentado',
-    description: '+40% de movimento nos portões durante todo o dia!',
+    title: 'Mega Feriado',
+    description: '+40% visitantes nos portões! Cumpra a meta de passeios para ganhar bônus.',
   },
   quality_inspection: {
     kind: 'quality_inspection',
-    title: 'Inspeção de Qualidade',
-    description: 'Feche o dia com nota ≥ 75 e até 3 lixos para ganhar +R$ 450 e +50 XP!',
+    title: 'Visita do Inspetor VIP',
+    description: 'Feche o dia com nota ≥ 80, até 3 lixos e 0 quebras para ganhar +R$ 1.200 e bônus!',
   },
   food_festival: {
     kind: 'food_festival',
     title: 'Festival Gastronômico',
-    description: 'Visitantes consomem mais nas lojas e aceitam preços 20% mais altos!',
+    description: 'Lojas aceitam preços +20%! Cumpra a meta de vendas para ganhar bônus extra.',
   },
   family_day: {
     kind: 'family_day',
     title: 'Dia da Família',
-    description: '+15% de felicidade e +25% de XP bônus em todas as atrações!',
+    description: '+15% felicidade e +25% XP! Mantenha nota ≥ 78 e receba visitantes para bônus.',
   },
 };
 
@@ -1712,6 +1714,91 @@ export const SERVICE_UPGRADES_CATALOG: Record<ServiceUpgradeKey, ServiceUpgradeD
       '+50% velocidade · trabalho rápido',
       '+80% velocidade · equipe de elite',
     ],
+  },
+};
+
+export interface ResearchDef {
+  key: ResearchKey;
+  name: string;
+  description: string;
+  maxLevel: number;
+  costs: number[];
+  effectPerLevel: string;
+}
+
+export const RESEARCH_CATALOG: Record<ResearchKey, ResearchDef> = {
+  solar_grid: {
+    key: 'solar_grid',
+    name: 'Energia Solar do Parque',
+    description: 'Placas solares reduzem o custo diário de manutenção das atrações e lojas.',
+    maxLevel: 5,
+    costs: [2500, 6000, 12000, 22000, 40000],
+    effectPerLevel: '-12% manutenção diária por nível (até -60%)',
+  },
+  national_marketing: {
+    key: 'national_marketing',
+    name: 'Marketing Nacional',
+    description: 'Campanhas de TV e redes sociais aumentam o fluxo e a lotação máxima do parque.',
+    maxLevel: 5,
+    costs: [3000, 7500, 15000, 28000, 50000],
+    effectPerLevel: '+12% visitantes e lotação máxima por nível',
+  },
+  express_lanes: {
+    key: 'express_lanes',
+    name: 'Fila Expressa & Automação',
+    description: 'Embarque otimizado aumenta a receita dos brinquedos e acelera os ciclos.',
+    maxLevel: 4,
+    costs: [4000, 10000, 20000, 38000],
+    effectPerLevel: '+10% receita nos brinquedos e +8% giro por nível',
+  },
+  vip_academy: {
+    key: 'vip_academy',
+    name: 'Academia VIP de Equipe',
+    description: 'Treinamento avançado acelera os funcionários e reduz o desgaste das atrações.',
+    maxLevel: 4,
+    costs: [3500, 8500, 18000, 32000],
+    effectPerLevel: '+15% velocidade da equipe e -10% desgaste por nível',
+  },
+};
+
+export const ALL_RESEARCH_KEYS: ResearchKey[] = [
+  'solar_grid',
+  'national_marketing',
+  'express_lanes',
+  'vip_academy',
+];
+
+export interface ThematicZoneDef {
+  id: ThematicZoneId;
+  name: string;
+  description: string;
+  bonusLabel: string;
+}
+
+export const THEMATIC_ZONES_CATALOG: Record<ThematicZoneId, ThematicZoneDef> = {
+  food_plaza: {
+    id: 'food_plaza',
+    name: 'Praça de Alimentação',
+    description: '2 lojas de comida/bebida diferentes + 1 mesa/banco + 1 lixeira próximos (até 5 blocos).',
+    bonusLabel: '+20% receita nas lojas da praça',
+  },
+  thrill_zone: {
+    id: 'thrill_zone',
+    name: 'Zona Radical',
+    description: '3 atrações radicais conectadas próximas (Torre, Montanha-Russa, Kamikaze, Viking, etc.).',
+    bonusLabel: '+20% receita nas atrações da zona',
+  },
+  garden_avenue: {
+    id: 'garden_avenue',
+    name: 'Alameda Jardim',
+    description: '1 Fonte ou Estátua + 4 decorações naturais/iluminação próximas (flores, árvores, postes).',
+    bonusLabel: '+15 paisagismo bônus e visitantes mais felizes',
+  },
+  family_village: {
+    id: 'family_village',
+    name: 'Vila Família',
+    description: '3 atrações familiares conectadas próximas (Carrossel, Xícaras, Roda-Gigante, Trem, etc.).',
+    bonusLabel: '+15% receita nas atrações da vila',
   },
 };
 

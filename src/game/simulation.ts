@@ -2,6 +2,7 @@ import { sound } from './audio';
 import {
   ALL_DRINK_KINDS,
   ALL_FOOD_KINDS,
+  ALL_RESEARCH_KEYS,
   ALL_RIDE_KINDS,
   BUILDING_CATALOG,
   DAY_DURATION_SEC,
@@ -33,6 +34,7 @@ import {
   PARK_EVENTS_CATALOG,
   PARK_LEVELS,
   PATH_COST,
+  RESEARCH_CATALOG,
   SANDBOX_STARTING_MONEY,
   SERVICE_UPGRADES_CATALOG,
   SHIRT_PALETTE,
@@ -40,6 +42,7 @@ import {
   STAFF_CATALOG,
   STAFF_NAMES,
   STARTING_MONEY,
+  THEMATIC_ZONES_CATALOG,
   VISITOR_FIRST_NAMES,
 } from './catalog';
 import { evaluateMissions, getMissionById, pickReplacementMissions } from './missions';
@@ -67,16 +70,21 @@ import {
   HudSnapshot,
   LevelUpEvent,
   ParkEventKind,
+  ParkResearchState,
   ParkReview,
+  ParkStarCriteria,
+  ParkStarTierStatus,
   Particle,
   PathStyle,
   PriceGroupSummary,
+  ResearchKey,
   SaveDataV3,
   SelectionTarget,
   ServiceUpgradeKey,
   ServiceUpgrades,
   StaffMember,
   StaffRole,
+  ThematicZoneStatus,
   ToolId,
   TreeProp,
   Visitor,
@@ -146,6 +154,19 @@ export class ParkSimulation {
   public visitors: Visitor[] = [];
   public staff: StaffMember[] = [];
   public serviceUpgrades: ServiceUpgrades = { maintenance: 0, logistics: 0, training: 0 };
+  public research: ParkResearchState = {
+    solar_grid: 0,
+    national_marketing: 0,
+    express_lanes: 0,
+    vip_academy: 0,
+  };
+  public parkStars = 0;
+  public prestigeCount = 0;
+  public eventBonusDayUntil = 0;
+  public eventRidesToday = 0;
+  public eventShopSalesToday = 0;
+  public thematicZones: ThematicZoneStatus[] = [];
+  private zoneBoostedBuildingIds = new Map<string, number>();
   public reviews: ParkReview[] = [];
   public floatingTexts: FloatingText[] = [];
   public particles: Particle[] = [];
@@ -366,6 +387,18 @@ export class ParkSimulation {
     this.visitorMap.clear();
     this.staff = [];
     this.serviceUpgrades = { maintenance: 0, logistics: 0, training: 0 };
+    this.research = {
+      solar_grid: 0,
+      national_marketing: 0,
+      express_lanes: 0,
+      vip_academy: 0,
+    };
+    this.parkStars = 0;
+    this.eventBonusDayUntil = 0;
+    this.eventRidesToday = 0;
+    this.eventShopSalesToday = 0;
+    this.thematicZones = [];
+    this.zoneBoostedBuildingIds.clear();
     this.reviews = [];
     this.floatingTexts = [];
     this.particles = [];
@@ -383,7 +416,8 @@ export class ParkSimulation {
 
   public addParkXp(amount: number): void {
     if (this.isDemoMode || amount <= 0) return;
-    this.parkXp = Math.round((this.parkXp + amount) * 10) / 10;
+    const prestigeXpMult = 1 + this.prestigeCount * 0.15;
+    this.parkXp = Math.round((this.parkXp + amount * prestigeXpMult) * 10) / 10;
 
     const targetDef = getParkLevelDefForXp(this.parkXp);
     if (targetDef.level > this.parkLevel) {
@@ -494,11 +528,21 @@ export class ParkSimulation {
     }
   }
 
-  public setupStarterPark(slot = this.activeSlot, mode: GameMode = 'career'): void {
+  public setupStarterPark(
+    slot = this.activeSlot,
+    mode: GameMode = 'career',
+    keepPrestige = false
+  ): void {
     this.isDemoMode = false;
     this.activeSlot = slot;
     this.gameMode = mode;
+    if (!keepPrestige) {
+      this.prestigeCount = 0;
+    }
     this.resetBaseState();
+    if (keepPrestige && this.prestigeCount > 0 && mode === 'career') {
+      this.money = STARTING_MONEY + this.prestigeCount * 500;
+    }
 
     if (mode === 'sandbox') {
       this.money = SANDBOX_STARTING_MONEY;
@@ -613,7 +657,7 @@ export class ParkSimulation {
       day: this.day,
       dayTime: this.dayTime,
       weather: this.weather,
-      activeEvent: this.activeEvent ? { ...this.activeEvent } : null,
+      activeEvent: this.activeEvent ? this.getEventLiveState(this.activeEvent) : null,
       totalEntered: this.totalEntered,
       parkXp: Math.round(this.parkXp),
       parkLevel: this.parkLevel,
@@ -630,6 +674,10 @@ export class ParkSimulation {
       litter: litterArr,
       reviews: this.reviews.slice(0, 30),
       serviceUpgrades: { ...this.serviceUpgrades },
+      research: { ...this.research },
+      parkStars: this.parkStars,
+      prestigeCount: this.prestigeCount,
+      eventBonusDayUntil: this.eventBonusDayUntil,
       staff: this.staff.map((s) => ({
         id: s.id,
         role: s.role,
@@ -675,6 +723,11 @@ export class ParkSimulation {
     this.weather = data.weather === 'rainy' ? 'rainy' : 'sunny';
     this.activeEvent = data.activeEvent ?? null;
     this.totalEntered = typeof data.totalEntered === 'number' ? data.totalEntered : 0;
+    this.parkStars = typeof data.parkStars === 'number' ? clamp(data.parkStars, 0, 5) : 0;
+    this.prestigeCount =
+      typeof data.prestigeCount === 'number' ? Math.max(0, data.prestigeCount) : 0;
+    this.eventBonusDayUntil =
+      typeof data.eventBonusDayUntil === 'number' ? data.eventBonusDayUntil : 0;
     this.lastSavedAt = data.savedAt ?? Date.now();
 
     if (data.serviceUpgrades) {
@@ -682,6 +735,27 @@ export class ParkSimulation {
         maintenance: clamp(data.serviceUpgrades.maintenance ?? 0, 0, 3),
         logistics: clamp(data.serviceUpgrades.logistics ?? 0, 0, 3),
         training: clamp(data.serviceUpgrades.training ?? 0, 0, 3),
+      };
+    }
+
+    if (data.research) {
+      this.research = {
+        solar_grid: clamp(data.research.solar_grid ?? 0, 0, RESEARCH_CATALOG.solar_grid.maxLevel),
+        national_marketing: clamp(
+          data.research.national_marketing ?? 0,
+          0,
+          RESEARCH_CATALOG.national_marketing.maxLevel
+        ),
+        express_lanes: clamp(
+          data.research.express_lanes ?? 0,
+          0,
+          RESEARCH_CATALOG.express_lanes.maxLevel
+        ),
+        vip_academy: clamp(
+          data.research.vip_academy ?? 0,
+          0,
+          RESEARCH_CATALOG.vip_academy.maxLevel
+        ),
       };
     }
 
@@ -965,6 +1039,391 @@ export class ParkSimulation {
     sound.playBuildStructure();
     this.recomputeRating();
     return true;
+  }
+
+  public buyResearch(key: ResearchKey): boolean {
+    const def = RESEARCH_CATALOG[key];
+    const currentLvl = this.research[key] ?? 0;
+    if (currentLvl >= def.maxLevel) return false;
+    const cost = def.costs[currentLvl];
+    if (this.money < cost) {
+      sound.playError();
+      return false;
+    }
+
+    this.money -= cost;
+    this.currentDayFinance.constructionExpense += cost;
+    this.research = {
+      ...this.research,
+      [key]: currentLvl + 1,
+    };
+
+    this.spawnBurst(ENTRANCE_POS.x + 0.5, ENTRANCE_POS.y - 1, '#3B82F6', 16);
+    this.spawnFloatingText(
+      ENTRANCE_POS.x + 0.5,
+      ENTRANCE_POS.y - 1,
+      `${def.name} Nv.${currentLvl + 1}!`,
+      '#2563EB',
+      46
+    );
+    sound.playLevelUp();
+    this.recomputeRating();
+    this.saveToStorage();
+    return true;
+  }
+
+  public activatePrestige(): boolean {
+    if (this.gameMode !== 'career') return false;
+    this.evaluateStarTiers();
+    if (this.parkStars < 5) return false;
+
+    this.prestigeCount += 1;
+    this.setupStarterPark(this.activeSlot, 'career', true);
+    this.spawnBurst(ENTRANCE_POS.x + 0.5, ENTRANCE_POS.y - 1, '#F59E0B', 28);
+    this.spawnFloatingText(
+      ENTRANCE_POS.x + 0.5,
+      ENTRANCE_POS.y - 1,
+      `Prestígio ${this.prestigeCount}★! +${this.prestigeCount * 15}% Receita & XP`,
+      '#B45309',
+      52
+    );
+    sound.playLevelUp();
+    this.saveToStorage();
+    return true;
+  }
+
+  private buildingDist(a: BuildingInstance, b: BuildingInstance): number {
+    const ax = a.x + a.width * 0.5;
+    const ay = a.y + a.height * 0.5;
+    const bx = b.x + b.width * 0.5;
+    const by = b.y + b.height * 0.5;
+    return Math.hypot(ax - bx, ay - by);
+  }
+
+  public recomputeThematicZones(): void {
+    this.zoneBoostedBuildingIds.clear();
+
+    const connectedShops = this.buildings.filter((b) => b.connected && isShopKind(b.kind));
+    const seats = this.buildings.filter(
+      (b) => b.kind === 'bench' || b.kind === 'picnic_table' || b.kind === 'food_court_umbrella'
+    );
+    const bins = this.buildings.filter((b) => b.kind === 'trash_bin');
+
+    // 1. Praça de Alimentação
+    let foodCompleted = false;
+    const foodIds = new Set<string>();
+    let bestFoodShops = 0;
+    let bestFoodSeat = false;
+    let bestFoodBin = false;
+    for (const anchor of connectedShops) {
+      const nearShops = connectedShops.filter((s) => this.buildingDist(anchor, s) <= 5.5);
+      const distinctKinds = new Set(nearShops.map((s) => s.kind)).size;
+      const hasSeat = seats.some((s) => this.buildingDist(anchor, s) <= 5.5);
+      const hasBin = bins.some((t) => this.buildingDist(anchor, t) <= 5.5);
+      const score = Math.min(2, distinctKinds) + (hasSeat ? 1 : 0) + (hasBin ? 1 : 0);
+      const bestScore = Math.min(2, bestFoodShops) + (bestFoodSeat ? 1 : 0) + (bestFoodBin ? 1 : 0);
+      if (score > bestScore) {
+        bestFoodShops = distinctKinds;
+        bestFoodSeat = hasSeat;
+        bestFoodBin = hasBin;
+      }
+      if (distinctKinds >= 2 && hasSeat && hasBin) {
+        foodCompleted = true;
+        for (const s of nearShops) {
+          foodIds.add(s.id);
+          this.zoneBoostedBuildingIds.set(
+            s.id,
+            Math.max(this.zoneBoostedBuildingIds.get(s.id) ?? 1, 1.2)
+          );
+        }
+      }
+    }
+
+    // 2. Zona Radical
+    const thrillKinds = new Set([
+      'drop_tower',
+      'roller_coaster',
+      'viking_ship',
+      'kamikaze',
+      'mega_looping',
+      'space_simulator',
+      'water_splash',
+    ]);
+    const connectedThrill = this.buildings.filter(
+      (b) => b.connected && thrillKinds.has(b.kind)
+    );
+    let thrillCompleted = false;
+    const thrillIds = new Set<string>();
+    let bestThrillCount = connectedThrill.length > 0 ? 1 : 0;
+    for (const anchor of connectedThrill) {
+      const near = connectedThrill.filter((r) => this.buildingDist(anchor, r) <= 6.5);
+      if (near.length > bestThrillCount) bestThrillCount = near.length;
+      if (near.length >= 3) {
+        thrillCompleted = true;
+        for (const r of near) {
+          thrillIds.add(r.id);
+          this.zoneBoostedBuildingIds.set(
+            r.id,
+            Math.max(this.zoneBoostedBuildingIds.get(r.id) ?? 1, 1.2)
+          );
+        }
+      }
+    }
+
+    // 3. Alameda Jardim
+    const centerpieces = this.buildings.filter(
+      (b) => b.kind === 'fountain' || b.kind === 'statue'
+    );
+    const gardenAccents = this.buildings.filter(
+      (b) =>
+        b.kind === 'flower_bed' ||
+        b.kind === 'park_tree' ||
+        b.kind === 'hedge_fence' ||
+        b.kind === 'lamp_post' ||
+        b.kind === 'park_arch'
+    );
+    let gardenCompleted = false;
+    const gardenIds = new Set<string>();
+    let bestGardenAccents = 0;
+    for (const anchor of centerpieces) {
+      const near = gardenAccents.filter((g) => this.buildingDist(anchor, g) <= 5.5);
+      if (near.length > bestGardenAccents) bestGardenAccents = near.length;
+      if (near.length >= 4) {
+        gardenCompleted = true;
+        gardenIds.add(anchor.id);
+        for (const g of near) gardenIds.add(g.id);
+      }
+    }
+
+    // 4. Vila Família
+    const familyKinds = new Set([
+      'carousel',
+      'teacups',
+      'ferris_wheel',
+      'mini_train',
+      'bumper_cars',
+      'wave_swinger',
+      'rainbow_slide',
+      'mirror_maze',
+      'samba_disc',
+      'panoramic_tower',
+      'cinema_4d',
+      'haunted_house',
+    ]);
+    const connectedFamily = this.buildings.filter(
+      (b) => b.connected && familyKinds.has(b.kind)
+    );
+    let familyCompleted = false;
+    const familyIds = new Set<string>();
+    let bestFamilyCount = connectedFamily.length > 0 ? 1 : 0;
+    for (const anchor of connectedFamily) {
+      const near = connectedFamily.filter((r) => this.buildingDist(anchor, r) <= 6.5);
+      if (near.length > bestFamilyCount) bestFamilyCount = near.length;
+      if (near.length >= 3) {
+        familyCompleted = true;
+        for (const r of near) {
+          familyIds.add(r.id);
+          this.zoneBoostedBuildingIds.set(
+            r.id,
+            Math.max(this.zoneBoostedBuildingIds.get(r.id) ?? 1, 1.15)
+          );
+        }
+      }
+    }
+
+    this.thematicZones = [
+      {
+        ...THEMATIC_ZONES_CATALOG.food_plaza,
+        completed: foodCompleted,
+        progressText: foodCompleted
+          ? 'Ativa!'
+          : `${Math.min(2, bestFoodShops)}/2 lojas · ${bestFoodSeat ? '1/1' : '0/1'} mesa/banco · ${bestFoodBin ? '1/1' : '0/1'} lixeira`,
+        buildingIds: Array.from(foodIds),
+      },
+      {
+        ...THEMATIC_ZONES_CATALOG.thrill_zone,
+        completed: thrillCompleted,
+        progressText: thrillCompleted
+          ? 'Ativa!'
+          : `${Math.min(3, bestThrillCount)}/3 atrações radicais próximas`,
+        buildingIds: Array.from(thrillIds),
+      },
+      {
+        ...THEMATIC_ZONES_CATALOG.garden_avenue,
+        completed: gardenCompleted,
+        progressText: gardenCompleted
+          ? 'Ativa!'
+          : `${centerpieces.length > 0 ? '1/1' : '0/1'} fonte/estátua · ${Math.min(4, bestGardenAccents)}/4 decorações`,
+        buildingIds: Array.from(gardenIds),
+      },
+      {
+        ...THEMATIC_ZONES_CATALOG.family_village,
+        completed: familyCompleted,
+        progressText: familyCompleted
+          ? 'Ativa!'
+          : `${Math.min(3, bestFamilyCount)}/3 atrações familiares próximas`,
+        buildingIds: Array.from(familyIds),
+      },
+    ];
+  }
+
+  public evaluateStarTiers(): ParkStarTierStatus[] {
+    const connectedRides = this.getConnectedRideCount();
+    const connectedShops = this.buildings.filter((b) => b.connected && isShopKind(b.kind)).length;
+    const completedZones = this.thematicZones.filter((z) => z.completed).length;
+    const boughtPlots = Math.max(0, this.unlockedPlots.size - 2);
+    const rating = this.cachedRating;
+
+    const defs: Array<{
+      stars: number;
+      title: string;
+      criteria: ParkStarCriteria[];
+    }> = [
+      {
+        stars: 1,
+        title: 'Parque Emergente',
+        criteria: [
+          {
+            label: '3 atrações conectadas',
+            met: connectedRides >= 3,
+            currentText: `${connectedRides}/3`,
+          },
+          {
+            label: 'Nota do parque ≥ 65',
+            met: rating >= 65,
+            currentText: `${rating}/65`,
+          },
+          {
+            label: '60 visitantes totais',
+            met: this.totalEntered >= 60,
+            currentText: `${this.totalEntered}/60`,
+          },
+        ],
+      },
+      {
+        stars: 2,
+        title: 'Ponto Turístico',
+        criteria: [
+          {
+            label: '6 atrações conectadas',
+            met: connectedRides >= 6,
+            currentText: `${connectedRides}/6`,
+          },
+          {
+            label: '3 lojas conectadas',
+            met: connectedShops >= 3,
+            currentText: `${connectedShops}/3`,
+          },
+          {
+            label: 'Paisagismo ≥ 55',
+            met: this.totalSceneryScore >= 55,
+            currentText: `${this.totalSceneryScore}/55`,
+          },
+          {
+            label: 'Nota ≥ 74',
+            met: rating >= 74,
+            currentText: `${rating}/74`,
+          },
+        ],
+      },
+      {
+        stars: 3,
+        title: 'Grande Parque',
+        criteria: [
+          {
+            label: '10 atrações conectadas',
+            met: connectedRides >= 10,
+            currentText: `${connectedRides}/10`,
+          },
+          {
+            label: '2 novos terrenos comprados',
+            met: boughtPlots >= 2,
+            currentText: `${boughtPlots}/2`,
+          },
+          {
+            label: '200 visitantes totais',
+            met: this.totalEntered >= 200,
+            currentText: `${this.totalEntered}/200`,
+          },
+          {
+            label: 'Nota ≥ 80',
+            met: rating >= 80,
+            currentText: `${rating}/80`,
+          },
+        ],
+      },
+      {
+        stars: 4,
+        title: 'Referência Nacional',
+        criteria: [
+          {
+            label: '14 atrações conectadas',
+            met: connectedRides >= 14,
+            currentText: `${connectedRides}/14`,
+          },
+          {
+            label: '1 Zona Temática ativa',
+            met: completedZones >= 1,
+            currentText: `${completedZones}/1`,
+          },
+          {
+            label: '500 visitantes totais',
+            met: this.totalEntered >= 500,
+            currentText: `${this.totalEntered}/500`,
+          },
+          {
+            label: 'Nota ≥ 86',
+            met: rating >= 86,
+            currentText: `${rating}/86`,
+          },
+        ],
+      },
+      {
+        stars: 5,
+        title: 'Parque Lendário',
+        criteria: [
+          {
+            label: '18 atrações conectadas',
+            met: connectedRides >= 18,
+            currentText: `${connectedRides}/18`,
+          },
+          {
+            label: '3 Zonas Temáticas ativas',
+            met: completedZones >= 3,
+            currentText: `${completedZones}/3`,
+          },
+          {
+            label: 'Nível 8+ e Nota ≥ 90',
+            met: this.parkLevel >= 8 && rating >= 90,
+            currentText: `Nv.${this.parkLevel} · ${rating}`,
+          },
+          {
+            label: '1.000 visitantes totais',
+            met: this.totalEntered >= 1000,
+            currentText: `${this.totalEntered}/1000`,
+          },
+        ],
+      },
+    ];
+
+    let earned = 0;
+    const tiers: ParkStarTierStatus[] = defs.map((d) => {
+      const allMet = d.criteria.every((c) => c.met);
+      if (allMet && earned === d.stars - 1) {
+        earned = d.stars;
+      }
+      return {
+        stars: d.stars,
+        title: d.title,
+        unlocked: this.parkStars >= d.stars || (allMet && earned >= d.stars),
+        criteria: d.criteria,
+      };
+    });
+
+    if (earned > this.parkStars) {
+      this.parkStars = earned;
+    }
+    return tiers;
   }
 
   public upgradeBuilding(id: string): boolean {
@@ -1648,6 +2107,11 @@ export class ParkSimulation {
         });
       }
     }
+
+    this.recomputeThematicZones();
+    if (this.thematicZones.some((z) => z.id === 'garden_avenue' && z.completed)) {
+      this.totalSceneryScore = clamp(this.totalSceneryScore + 15, 0, 100);
+    }
   }
 
   public getConnectedRideCount(): number {
@@ -1681,9 +2145,20 @@ export class ParkSimulation {
     const levelDef = PARK_LEVELS.find((l) => l.level === this.parkLevel) ?? PARK_LEVELS[0];
     const levelSoftMax = 24 + levelDef.maxVisitorCapBonus;
     const ratingFactor = 0.55 + (this.cachedRating / 100) * 0.68;
-    const eventMult = this.activeEvent?.kind === 'busy_weekend' ? 1.4 : 1;
+    const eventMult =
+      this.activeEvent?.kind === 'busy_weekend'
+        ? 1.4
+        : this.eventBonusDayUntil >= this.day
+          ? 1.35
+          : 1;
     const weatherMult = this.weather === 'rainy' ? 0.78 : 1;
-    return clamp(Math.round(cap * ratingFactor * eventMult * weatherMult), 6, Math.min(130, Math.round(levelSoftMax * eventMult)));
+    const marketingMult = 1 + this.research.national_marketing * 0.12;
+    const hardMax = Math.round(130 * marketingMult);
+    return clamp(
+      Math.round(cap * ratingFactor * eventMult * weatherMult * marketingMult),
+      6,
+      Math.min(hardMax, Math.round(levelSoftMax * eventMult * marketingMult))
+    );
   }
 
   public getFairEntrancePrice(): number {
@@ -2166,7 +2641,8 @@ export class ParkSimulation {
     if (isRideKind(b.kind)) {
       if (b.currentRiders.length === 0 && b.cycleTimer <= 0) {
         this.boardRiderIntoRide(v, b);
-        b.cycleTimer = def.cycleDuration;
+        b.cycleTimer =
+          def.cycleDuration * Math.max(0.68, 1 - this.research.express_lanes * 0.08);
         return;
       }
 
@@ -2199,17 +2675,27 @@ export class ParkSimulation {
     this.chargeAndServeShop(v, b);
   }
 
+  private getEffectiveRevenue(basePrice: number, b: BuildingInstance): number {
+    if (basePrice <= 0) return 0;
+    const prestigeMult = 1 + this.prestigeCount * 0.15;
+    const zoneMult = this.zoneBoostedBuildingIds.get(b.id) ?? 1;
+    const researchMult = isRideKind(b.kind) ? 1 + this.research.express_lanes * 0.1 : 1;
+    return Math.round(basePrice * prestigeMult * zoneMult * researchMult);
+  }
+
   private boardRiderIntoRide(v: Visitor, b: BuildingInstance): void {
     if (b.kind === 'entrance') return;
     const def = BUILDING_CATALOG[b.kind];
+    const earned = this.getEffectiveRevenue(b.price, b);
 
     v.money -= b.price;
     if (!this.isDemoMode) {
-      this.money += b.price;
-      this.currentDayFinance.rideIncome += b.price;
+      this.money += earned;
+      this.currentDayFinance.rideIncome += earned;
+      this.eventRidesToday += 1;
     }
-    b.totalRevenue += b.price;
-    b.dailyRevenue += b.price;
+    b.totalRevenue += earned;
+    b.dailyRevenue += earned;
     b.totalUses += 1;
     b.currentRiders.push(v.id);
 
@@ -2236,13 +2722,15 @@ export class ParkSimulation {
       b.stock = Math.max(0, b.stock - 1);
     }
 
+    const earned = this.getEffectiveRevenue(b.price, b);
     v.money -= b.price;
     if (!this.isDemoMode) {
-      this.money += b.price;
-      this.currentDayFinance.shopIncome += b.price;
+      this.money += earned;
+      this.currentDayFinance.shopIncome += earned;
+      this.eventShopSalesToday += 1;
     }
-    b.totalRevenue += b.price;
-    b.dailyRevenue += b.price;
+    b.totalRevenue += earned;
+    b.dailyRevenue += earned;
     b.totalUses += 1;
     b.currentRiders.push(v.id);
 
@@ -2430,8 +2918,11 @@ export class ParkSimulation {
               b.kind !== 'cinema_4d' &&
               b.kind !== 'space_simulator';
             const weatherWearMult = this.weather === 'rainy' && isOutdoorRide ? 1.35 : 1;
+            const academyWearMult = Math.max(0.6, 1 - this.research.vip_academy * 0.1);
             const wear =
-              getEffectiveWearPerCycle(b.kind, b.level, this.serviceUpgrades) * weatherWearMult;
+              getEffectiveWearPerCycle(b.kind, b.level, this.serviceUpgrades) *
+              weatherWearMult *
+              academyWearMult;
             b.condition = Math.max(0, b.condition - wear);
             const baseQ = getEffectiveBaseQuality(b.kind, b.level);
             b.quality = Math.max(35, Math.round(baseQ * (0.65 + 0.35 * (b.condition / 100))));
@@ -2483,7 +2974,8 @@ export class ParkSimulation {
           boarded++;
         }
         if (boarded > 0) {
-          b.cycleTimer = def.cycleDuration;
+          b.cycleTimer =
+            def.cycleDuration * Math.max(0.68, 1 - this.research.express_lanes * 0.08);
         }
       }
     }
@@ -2572,6 +3064,7 @@ export class ParkSimulation {
         buildings: this.buildings,
         staff: this.staff,
         serviceUpgrades: this.serviceUpgrades,
+        staffSpeedMult: 1 + this.research.vip_academy * 0.15,
         pathCache: this.pathCache,
         buildingAccessMap: this.buildingAccessMap,
         spendMoney: (amount: number) => {
@@ -2786,29 +3279,60 @@ export class ParkSimulation {
         total += BUILDING_CATALOG[b.kind].upkeepPerDay;
       }
     }
-    return total;
+    const solarMult = Math.max(0.4, 1 - this.research.solar_grid * 0.12);
+    return Math.round(total * solarMult);
+  }
+
+  private getEventLiveState(ev: ActiveParkEvent): ActiveParkEvent {
+    const target = ev.target ?? 1;
+    let current = 0;
+    let completed = false;
+    if (ev.kind === 'quality_inspection') {
+      const litter = this.getTotalLitterCount();
+      const broken = this.buildings.filter((b) => b.broken).length;
+      const checks =
+        (this.cachedRating >= 80 ? 1 : 0) + (litter <= 3 ? 1 : 0) + (broken === 0 ? 1 : 0);
+      current = checks;
+      completed = checks === 3;
+    } else if (ev.kind === 'food_festival') {
+      current = this.eventShopSalesToday;
+      completed = current >= target;
+    } else if (ev.kind === 'busy_weekend') {
+      current = this.eventRidesToday;
+      completed = current >= target;
+    } else if (ev.kind === 'family_day') {
+      current = this.eventRidesToday;
+      completed = current >= target && this.cachedRating >= 78;
+    }
+    return { ...ev, current, target, completed };
   }
 
   private chargeDailyUpkeepAndResetDailyRevenue(): void {
-    // Evaluate end-of-day Quality Inspection event before resetting
-    if (this.activeEvent?.kind === 'quality_inspection') {
-      const litter = this.getTotalLitterCount();
-      if (this.cachedRating >= 75 && litter <= 3) {
-        const bonus = 450;
+    // Evaluate end-of-day special event goal before resetting
+    if (this.activeEvent) {
+      const evaluated = this.getEventLiveState(this.activeEvent);
+      if (evaluated.completed) {
+        const bonus = evaluated.rewardMoney ?? 600;
+        const xpBonus = evaluated.rewardXp ?? 60;
         this.money += bonus;
         this.currentDayFinance.bonusIncome += bonus;
-        this.addParkXp(50);
-        this.spawnBurst(ENTRANCE_POS.x + 0.5, ENTRANCE_POS.y - 1, '#22C55E', 20);
+        this.addParkXp(xpBonus);
+        if (evaluated.kind === 'quality_inspection') {
+          this.eventBonusDayUntil = this.day + 1;
+        }
+        this.spawnBurst(ENTRANCE_POS.x + 0.5, ENTRANCE_POS.y - 1, '#22C55E', 22);
         this.spawnFloatingText(
           ENTRANCE_POS.x + 0.5,
           ENTRANCE_POS.y - 1,
-          `Inspeção Aprovada! +R$ ${bonus}`,
+          `${evaluated.title}: +R$ ${bonus}!`,
           '#15803D',
           50
         );
         sound.playLevelUp();
       }
     }
+    this.eventRidesToday = 0;
+    this.eventShopSalesToday = 0;
 
     const totalUpkeep = this.getDailyUpkeep();
     for (const b of this.buildings) {
@@ -2849,12 +3373,56 @@ export class ParkSimulation {
       ];
       const pick = randomItem(kinds);
       const evDef = PARK_EVENTS_CATALOG[pick];
-      this.activeEvent = {
-        kind: evDef.kind,
-        title: evDef.title,
-        description: evDef.description,
-        day: this.day,
-      };
+      const scale = Math.max(1, this.parkLevel * 0.5);
+      if (pick === 'quality_inspection') {
+        this.activeEvent = {
+          kind: evDef.kind,
+          title: evDef.title,
+          description: evDef.description,
+          day: this.day,
+          goalLabel: 'Nota ≥ 80, Lixo ≤ 3, 0 quebras',
+          current: 0,
+          target: 3,
+          rewardMoney: 1200,
+          rewardXp: 120,
+        };
+      } else if (pick === 'food_festival') {
+        this.activeEvent = {
+          kind: evDef.kind,
+          title: evDef.title,
+          description: evDef.description,
+          day: this.day,
+          goalLabel: 'Vendas em lojas hoje',
+          current: 0,
+          target: Math.round(14 + scale * 6),
+          rewardMoney: 950,
+          rewardXp: 90,
+        };
+      } else if (pick === 'busy_weekend') {
+        this.activeEvent = {
+          kind: evDef.kind,
+          title: evDef.title,
+          description: evDef.description,
+          day: this.day,
+          goalLabel: 'Passeios em atrações hoje',
+          current: 0,
+          target: Math.round(18 + scale * 8),
+          rewardMoney: 1400,
+          rewardXp: 110,
+        };
+      } else {
+        this.activeEvent = {
+          kind: evDef.kind,
+          title: evDef.title,
+          description: evDef.description,
+          day: this.day,
+          goalLabel: 'Passeios hoje (com nota ≥ 78)',
+          current: 0,
+          target: Math.round(14 + scale * 6),
+          rewardMoney: 1000,
+          rewardXp: 100,
+        };
+      }
     } else {
       this.activeEvent = null;
     }
@@ -2973,6 +3541,8 @@ export class ParkSimulation {
       return a.name.localeCompare(b.name, 'pt-BR');
     });
 
+    const starTiers = this.evaluateStarTiers();
+
     return {
       gameMode: this.gameMode,
       activeSlot: this.activeSlot,
@@ -2992,7 +3562,7 @@ export class ParkSimulation {
       minute,
       dayFraction: this.getDayFraction(),
       weather: this.weather,
-      activeEvent: this.activeEvent ? { ...this.activeEvent } : null,
+      activeEvent: this.activeEvent ? this.getEventLiveState(this.activeEvent) : null,
       speed: this.speed,
       entrancePrice: entrance.price,
       totalEntered: this.totalEntered,
@@ -3005,6 +3575,12 @@ export class ParkSimulation {
       dailyStaffWages: this.getDailyStaffWages(),
       dailyUpkeep: this.getDailyUpkeep(),
       serviceUpgrades: { ...this.serviceUpgrades },
+      research: { ...this.research },
+      parkStars: this.parkStars,
+      prestigeCount: this.prestigeCount,
+      starTiers,
+      thematicZones: this.thematicZones.map((z) => ({ ...z })),
+      eventBonusDayActive: this.eventBonusDayUntil >= this.day,
       currentDayFinance: { ...this.currentDayFinance },
       financeHistory: this.financeHistory.map((r) => ({ ...r })),
       priceGroups,

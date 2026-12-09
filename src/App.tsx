@@ -61,6 +61,7 @@ import {
   GridPoint,
   HudSnapshot,
   PathStyle,
+  ResearchKey,
   SaveSlotSummary,
   ServiceUpgradeKey,
   StaffRole,
@@ -239,9 +240,28 @@ export default function App() {
       void applySessionUser(session?.user ?? null);
     });
 
+    const handleVisibilitySync = () => {
+      if (document.visibilityState === 'visible' && screenRef.current === 'TITLE_MENU') {
+        void sb.auth.getSession().then(({ data }) => {
+          if (data.session?.user && active) {
+            void syncAllSlotsWithCloud(data.session.user.id).then((res) => {
+              if (active) {
+                if (res.error) {
+                  setCloudError(`Erro ao sincronizar saves: ${res.error}`);
+                }
+                refreshSlots();
+              }
+            });
+          }
+        });
+      }
+    };
+    document.addEventListener('visibilitychange', handleVisibilitySync);
+
     return () => {
       active = false;
       sub.subscription.unsubscribe();
+      document.removeEventListener('visibilitychange', handleVisibilitySync);
     };
   }, [refreshSlots]);
 
@@ -445,10 +465,15 @@ export default function App() {
 
   const handleDeleteSlot = useCallback(
     (slot: number) => {
-      deleteSlotData(slot);
+      const cloudPromise = deleteSlotData(slot);
       refreshSlots();
       sound.playClick();
       syncHud();
+      void cloudPromise.then((res) => {
+        if (!res.ok && res.error) {
+          setCloudError(`Erro ao apagar na nuvem: ${res.error}`);
+        }
+      });
     },
     [refreshSlots, syncHud]
   );
@@ -612,6 +637,25 @@ export default function App() {
     },
     [syncHud]
   );
+
+  const handleBuyResearch = useCallback(
+    (key: ResearchKey) => {
+      if (simRef.current!.buyResearch(key)) {
+        refreshSlots();
+        syncHud();
+      }
+    },
+    [refreshSlots, syncHud]
+  );
+
+  const handleActivatePrestige = useCallback(() => {
+    if (simRef.current!.activatePrestige()) {
+      refreshSlots();
+      centerCamera(true);
+      flashSaveFeedback('Prestígio ativado! +15% Receita e XP');
+      syncHud();
+    }
+  }, [centerCamera, flashSaveFeedback, refreshSlots, syncHud]);
 
   const handleBuyPlot = useCallback(
     (plotId: string) => {
@@ -1485,8 +1529,20 @@ export default function App() {
               >
                 <Sparkles className="w-3.5 h-3.5 text-[#D97706] shrink-0 mt-0.5" />
                 <div className="min-w-0">
-                  <div className="text-xs landscape-short:text-[11px] font-bold text-[#2B2A27] leading-tight">
-                    {hud.activeEvent.title}
+                  <div className="text-xs landscape-short:text-[11px] font-bold text-[#2B2A27] leading-tight flex items-center gap-1.5">
+                    <span>{hud.activeEvent.title}</span>
+                    {typeof hud.activeEvent.target === 'number' && (
+                      <span
+                        className={`font-mono-num text-[10px] px-1.5 py-0.5 rounded ${
+                          hud.activeEvent.completed
+                            ? 'bg-[#DCFCE7] text-[#15803D]'
+                            : 'bg-[#FEF3C7] text-[#B45309]'
+                        }`}
+                      >
+                        {Math.min(hud.activeEvent.current ?? 0, hud.activeEvent.target)}/
+                        {hud.activeEvent.target}
+                      </span>
+                    )}
                   </div>
                   {eventExpanded && (
                     <div className="text-[11px] landscape-short:text-[10px] text-[#5C574D] mt-0.5 leading-snug">
@@ -1592,7 +1648,12 @@ export default function App() {
           )}
 
           {rightDrawer === 'levels' && !hasInspectorOpen && (
-            <ProgressionPanel hud={hud} onClose={() => setRightDrawer('none')} />
+            <ProgressionPanel
+              hud={hud}
+              onBuyResearch={handleBuyResearch}
+              onActivatePrestige={handleActivatePrestige}
+              onClose={() => setRightDrawer('none')}
+            />
           )}
 
           {rightDrawer === 'reviews' && !hasInspectorOpen && (

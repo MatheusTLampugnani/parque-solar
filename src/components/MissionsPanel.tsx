@@ -1,5 +1,5 @@
 import React from 'react';
-import { CheckCircle2, Gift, Target, X } from 'lucide-react';
+import { CheckCircle2, Gift, Sparkles, Target, X } from 'lucide-react';
 import { HudSnapshot } from '../game/types';
 
 interface MissionsPanelProps {
@@ -35,6 +35,69 @@ export const MissionsPanel: React.FC<MissionsPanelProps> = ({
           <X className="w-4 h-4" />
         </button>
       </div>
+
+      {hud.eventBonusDayActive && (
+        <div className="mt-3 rounded-xl bg-[#ECFDF5] border border-[#86EFAC] px-3 py-2 text-xs font-bold text-[#15803D] flex items-center gap-1.5">
+          <Sparkles className="w-4 h-4 shrink-0" />
+          Bônus do Inspetor Ativo: +35% visitantes hoje!
+        </div>
+      )}
+
+      {hud.activeEvent && (
+        <div
+          className={`mt-3 rounded-xl p-3 border ${
+            hud.activeEvent.completed
+              ? 'bg-[#F0FDF4] border-[#86EFAC]'
+              : 'bg-[#FFFBEB] border-[#FDE68A]'
+          }`}
+        >
+          <div className="flex items-start justify-between gap-2">
+            <div className="font-bold text-xs text-[#92400E] flex items-center gap-1.5">
+              <Sparkles className="w-3.5 h-3.5 text-[#D97706] shrink-0" />
+              <span>Evento do Dia: {hud.activeEvent.title}</span>
+            </div>
+            {hud.activeEvent.rewardMoney && (
+              <span className="font-mono-num text-[11px] font-bold text-[#15803D] whitespace-nowrap shrink-0">
+                +R$ {hud.activeEvent.rewardMoney}
+              </span>
+            )}
+          </div>
+          <p className="text-[11.5px] text-[#5C574D] mt-1 leading-snug">
+            {hud.activeEvent.description}
+          </p>
+          {hud.activeEvent.goalLabel && typeof hud.activeEvent.target === 'number' && (
+            <div className="mt-2 space-y-1">
+              <div className="flex items-center justify-between text-[11px]">
+                <span className="text-[#6E695E] font-medium">{hud.activeEvent.goalLabel}</span>
+                <span className="font-mono-num font-bold text-[#2B2A27]">
+                  {Math.min(hud.activeEvent.current ?? 0, hud.activeEvent.target)} /{' '}
+                  {hud.activeEvent.target}
+                </span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-[#EFE9DA] overflow-hidden">
+                <div
+                  className={`h-full rounded-full transition-[width] duration-200 ${
+                    hud.activeEvent.completed ? 'bg-[#16A34A]' : 'bg-[#D97706]'
+                  }`}
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round(
+                        ((hud.activeEvent.current ?? 0) / Math.max(1, hud.activeEvent.target)) * 100
+                      )
+                    )}%`,
+                  }}
+                />
+              </div>
+              {hud.activeEvent.completed && (
+                <div className="text-[11px] font-bold text-[#15803D] pt-0.5">
+                  Meta cumprida! Prêmio entregue no fim do dia.
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
 
       {hud.missions.length === 0 ? (
         <div className="py-8 text-center">

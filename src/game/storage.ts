@@ -35,10 +35,15 @@ export async function signOutCloud(): Promise<void> {
   await supabase.auth.signOut().catch(() => {});
 }
 
+interface CloudTombstone {
+  deleted: true;
+  savedAt: number;
+}
+
 async function upsertCloudSlot(
   userId: string,
   slot: number,
-  data: SaveDataV3
+  data: SaveDataV3 | CloudTombstone
 ): Promise<{ ok: boolean; error?: string }> {
   if (!supabase) return { ok: false, error: 'Supabase não configurado' };
   try {
@@ -108,6 +113,49 @@ export async function flushCloudSaves(): Promise<{
   return { ok: true, syncedCount: entries.length };
 }
 
+function getSlotDeletedKey(slot: number): string {
+  return `parque_solar_slot_deleted_${slot}`;
+}
+
+function readSlotDeletedAt(slot: number): number {
+  try {
+    const raw = window.localStorage.getItem(getSlotDeletedKey(slot));
+    if (!raw) return 0;
+    const n = Number(raw);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function writeSlotDeletedAt(slot: number, deletedAt: number): void {
+  try {
+    window.localStorage.setItem(getSlotDeletedKey(slot), String(deletedAt));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function clearSlotDeletedAt(slot: number): void {
+  try {
+    window.localStorage.removeItem(getSlotDeletedKey(slot));
+  } catch {
+    // Ignore storage errors
+  }
+}
+
+function deleteSlotLocalOnly(slot: number, deletedAt: number): void {
+  try {
+    window.localStorage.removeItem(getSlotStorageKey(slot));
+    if (slot === 1) {
+      window.localStorage.removeItem(SAVE_STORAGE_KEY);
+    }
+    writeSlotDeletedAt(slot, deletedAt);
+  } catch {
+    // Ignore storage errors
+  }
+}
+
 function writeSlotLocalOnly(slot: number, data: SaveDataV3): boolean {
   try {
     const serialized = JSON.stringify(data);
@@ -115,10 +163,17 @@ function writeSlotLocalOnly(slot: number, data: SaveDataV3): boolean {
     if (slot === 1) {
       window.localStorage.setItem(SAVE_STORAGE_KEY, serialized);
     }
+    clearSlotDeletedAt(slot);
     return true;
   } catch {
     return false;
   }
+}
+
+function isDeletedTombstone(parsed: unknown): parsed is CloudTombstone {
+  if (!parsed || typeof parsed !== 'object') return false;
+  const candidate = parsed as Partial<CloudTombstone>;
+  return candidate.deleted === true && typeof candidate.savedAt === 'number';
 }
 
 function isValidSaveData(parsed: unknown): parsed is SaveDataV3 {
@@ -153,23 +208,66 @@ export async function syncAllSlotsWithCloud(userId: string): Promise<{ error?: s
     }
     if (!rows) return {};
 
-    const cloudMap = new Map<number, SaveDataV3>();
+    type CloudEntry =
+      | { kind: 'save'; data: SaveDataV3; savedAt: number }
+      | { kind: 'deleted'; savedAt: number };
+
+    const cloudMap = new Map<number, CloudEntry>();
     for (const row of rows as Array<{ slot: number; save_data: unknown }>) {
-      if (isValidSaveData(row.save_data)) {
-        cloudMap.set(row.slot, row.save_data);
+      if (isDeletedTombstone(row.save_data)) {
+        cloudMap.set(row.slot, { kind: 'deleted', savedAt: row.save_data.savedAt });
+      } else if (isValidSaveData(row.save_data)) {
+        cloudMap.set(row.slot, {
+          kind: 'save',
+          data: row.save_data,
+          savedAt: row.save_data.savedAt ?? 0,
+        });
       }
     }
 
     for (let slot = 1; slot <= SAVE_SLOT_COUNT; slot++) {
       const localData = readSlotData(slot);
-      const cloudData = cloudMap.get(slot) ?? null;
+      const localSavedAt = localData?.savedAt ?? 0;
+      const localDeletedAt = readSlotDeletedAt(slot);
+      const cloudEntry = cloudMap.get(slot) ?? null;
 
-      if (cloudData && (!localData || (cloudData.savedAt ?? 0) > (localData.savedAt ?? 0))) {
-        writeSlotLocalOnly(slot, cloudData);
-      } else if (localData && (!cloudData || (localData.savedAt ?? 0) > (cloudData.savedAt ?? 0))) {
-        const upRes = await upsertCloudSlot(userId, slot, localData);
-        if (!upRes.ok && upRes.error) {
-          return { error: upRes.error };
+      if (cloudEntry?.kind === 'deleted') {
+        if (localData && localSavedAt > cloudEntry.savedAt) {
+          const upRes = await upsertCloudSlot(userId, slot, localData);
+          if (!upRes.ok && upRes.error) {
+            return { error: upRes.error };
+          }
+        } else {
+          deleteSlotLocalOnly(slot, Math.max(cloudEntry.savedAt, localDeletedAt));
+        }
+      } else if (cloudEntry?.kind === 'save') {
+        if (localDeletedAt > cloudEntry.savedAt) {
+          const delRes = await upsertCloudSlot(userId, slot, {
+            deleted: true,
+            savedAt: localDeletedAt,
+          });
+          if (!delRes.ok && delRes.error) {
+            return { error: delRes.error };
+          }
+        } else if (!localData || cloudEntry.savedAt > localSavedAt) {
+          writeSlotLocalOnly(slot, cloudEntry.data);
+        } else if (localSavedAt > cloudEntry.savedAt) {
+          const upRes = await upsertCloudSlot(userId, slot, localData);
+          if (!upRes.ok && upRes.error) {
+            return { error: upRes.error };
+          }
+        }
+      } else {
+        if (localData) {
+          const upRes = await upsertCloudSlot(userId, slot, localData);
+          if (!upRes.ok && upRes.error) {
+            return { error: upRes.error };
+          }
+        } else if (localDeletedAt > 0) {
+          await upsertCloudSlot(userId, slot, {
+            deleted: true,
+            savedAt: localDeletedAt,
+          });
         }
       }
     }
@@ -233,15 +331,9 @@ export function writeSlotData(slot: number, data: SaveDataV3): boolean {
   return ok;
 }
 
-export function deleteSlotData(slot: number): void {
-  try {
-    window.localStorage.removeItem(getSlotStorageKey(slot));
-    if (slot === 1) {
-      window.localStorage.removeItem(SAVE_STORAGE_KEY);
-    }
-  } catch {
-    // Ignore storage errors
-  }
+export function deleteSlotData(slot: number): Promise<{ ok: boolean; error?: string }> {
+  const deletedAt = Date.now();
+  deleteSlotLocalOnly(slot, deletedAt);
 
   const userId = activeCloudUserId;
   const existing = cloudTimers.get(slot);
@@ -252,13 +344,9 @@ export function deleteSlotData(slot: number): void {
   pendingCloudSaves.delete(slot);
 
   if (supabase && userId) {
-    void supabase
-      .from(CLOUD_TABLE)
-      .delete()
-      .eq('user_id', userId)
-      .eq('slot', slot)
-      .then(undefined, () => {});
+    return upsertCloudSlot(userId, slot, { deleted: true, savedAt: deletedAt });
   }
+  return Promise.resolve({ ok: true });
 }
 
 export function listSaveSlots(): SaveSlotSummary[] {
@@ -275,6 +363,8 @@ export function listSaveSlots(): SaveSlotSummary[] {
         money: 0,
         parkLevel: 1,
         parkRating: 0,
+        parkStars: 0,
+        prestigeCount: 0,
         buildingCount: 0,
         savedAt: null,
       });
@@ -287,6 +377,8 @@ export function listSaveSlots(): SaveSlotSummary[] {
         money: Math.round(data.money ?? 0),
         parkLevel: data.parkLevel ?? 1,
         parkRating: 0,
+        parkStars: data.parkStars ?? 0,
+        prestigeCount: data.prestigeCount ?? 0,
         buildingCount: Math.max(0, (data.buildings?.length ?? 1) - 1),
         savedAt: data.savedAt ?? null,
       });
