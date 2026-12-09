@@ -619,7 +619,7 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
 
       {/* Main Tool Dock */}
       <div className="park-panel rounded-2xl landscape-short:rounded-xl p-1.5 landscape-short:p-1 flex items-center gap-1 landscape-short:gap-0.5 overflow-x-auto no-scrollbar touch-scroll-x max-w-full pointer-events-auto">
-        {/* Core: Inspect + Path */}
+        {/* Core Utilities Grouped Together: Inspect + Path + Move + Demolish */}
         <ToolButton
           id="select"
           label="Inspecionar"
@@ -638,6 +638,24 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
           unaffordable={money < PATH_COST}
           lockedLevel={null}
           onClick={() => onSelectTool('path')}
+        />
+        <ToolButton
+          id="move"
+          label="Mover"
+          hotkey="M"
+          active={activeTool === 'move'}
+          unaffordable={false}
+          lockedLevel={null}
+          onClick={() => onSelectTool('move')}
+        />
+        <ToolButton
+          id="demolish"
+          label="Demolir"
+          hotkey="X"
+          active={activeTool === 'demolish'}
+          unaffordable={false}
+          lockedLevel={null}
+          onClick={() => onSelectTool('demolish')}
         />
 
         <div className="w-px h-9 landscape-short:h-7 bg-[#E3DBC9] mx-0.5 shrink-0" aria-hidden="true" />
@@ -690,28 +708,6 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
             </span>
           </button>
         )}
-
-        <div className="w-px h-9 landscape-short:h-7 bg-[#E3DBC9] mx-0.5 shrink-0" aria-hidden="true" />
-        
-        {/* Utility: Move + Demolish */}
-        <ToolButton
-          id="move"
-          label="Mover"
-          hotkey="M"
-          active={activeTool === 'move'}
-          unaffordable={false}
-          lockedLevel={null}
-          onClick={() => onSelectTool('move')}
-        />
-        <ToolButton
-          id="demolish"
-          label="Demolir"
-          hotkey="X"
-          active={activeTool === 'demolish'}
-          unaffordable={false}
-          lockedLevel={null}
-          onClick={() => onSelectTool('demolish')}
-        />
       </div>
     </div>
   );

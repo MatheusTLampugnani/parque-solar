@@ -386,11 +386,18 @@ export function renderPark(
 
   // Live translucent ghost of the moving building OR newly placed building at the cursor
   if (movingBuilding && hoverTile && !sim.isDemoMode) {
-    const moveCheck = sim.checkMovePlacement(movingBuilding.id, hoverTile.x, hoverTile.y);
+    const moveCheck = sim.checkMovePlacement(
+      movingBuilding.id,
+      hoverTile.x,
+      hoverTile.y,
+      placementRotation
+    );
     const ghost: BuildingInstance = {
       ...movingBuilding,
       x: hoverTile.x,
       y: hoverTile.y,
+      width: moveCheck.width,
+      height: moveCheck.height,
       rotation: placementRotation,
       builtAt: -999,
       currentRiders: [],
@@ -417,14 +424,14 @@ export function renderPark(
     tool !== 'demolish'
   ) {
     const def = BUILDING_CATALOG[tool];
-    const check = sim.checkPlacement(tool, hoverTile.x, hoverTile.y, pathStyle);
+    const check = sim.checkPlacement(tool, hoverTile.x, hoverTile.y, pathStyle, placementRotation);
     const previewGhost: BuildingInstance = {
       id: '__preview__',
       kind: tool,
       x: hoverTile.x,
       y: hoverTile.y,
-      width: def.width,
-      height: def.height,
+      width: check.width,
+      height: check.height,
       rotation: placementRotation,
       level: 1,
       price: def.defaultPrice,
@@ -568,7 +575,12 @@ export function renderPark(
   // 10. Placement / move reason tooltip
   if (hoverTile && !sim.isDemoMode) {
     if (movingBuilding) {
-      const check = sim.checkMovePlacement(movingBuilding.id, hoverTile.x, hoverTile.y);
+      const check = sim.checkMovePlacement(
+        movingBuilding.id,
+        hoverTile.x,
+        hoverTile.y,
+        placementRotation
+      );
       if (!check.valid && check.reason) {
         const pos = gridToWorld(
           hoverTile.x + check.width * 0.5,
@@ -592,7 +604,7 @@ export function renderPark(
         }
       }
     } else if (tool !== 'select' && tool !== 'demolish') {
-      const check = sim.checkPlacement(tool, hoverTile.x, hoverTile.y, pathStyle);
+      const check = sim.checkPlacement(tool, hoverTile.x, hoverTile.y, pathStyle, placementRotation);
       if (!check.valid && check.reason) {
         const pos = gridToWorld(
           hoverTile.x + check.width * 0.5,
@@ -1204,7 +1216,8 @@ function drawBuilding(
   nightAlpha: number
 ): void {
   const age = sim.simTime - b.builtAt;
-  const popScale = age >= 0 && age < 0.35 ? easeOutBack(age / 0.35) : 1;
+  const popScale =
+    sim.speed === 0 ? 1 : age >= 0 && age < 0.35 ? easeOutBack(age / 0.35) : 1;
   const anchor = gridToWorld(b.x + b.width * 0.5, b.y + b.height * 0.5, 0);
   const effRot = (((b.rotation ?? 0) + cameraRot) % 4) as BuildingRotation;
 
@@ -1257,7 +1270,7 @@ function drawBuilding(
       drawCinema4D(ctx, b);
       break;
     case 'water_splash':
-      drawWaterSplash(ctx, b);
+      drawWaterSplash(ctx, b, effRot);
       break;
     case 'rainbow_slide':
       drawRainbowSlide(ctx, b);
@@ -2312,17 +2325,84 @@ function drawCinema4D(ctx: CanvasRenderingContext2D, b: BuildingInstance): void 
   ctx.fillText('4D', top.x, top.y - 10);
 }
 
-function drawWaterSplash(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
-  // 3x2 water pool base
-  drawIsoBox(ctx, b.x + 0.06, b.y + 0.06, 2.88, 1.88, 0, 4, '#38BDF8', '#0284C7', '#0369A1');
-  drawIsoBox(ctx, b.x + 0.16, b.y + 0.16, 2.68, 1.68, 4, 2, '#7DD3FC', '#0EA5E9', '#0284C7');
+function drawWaterSplash(
+  ctx: CanvasRenderingContext2D,
+  b: BuildingInstance,
+  rot: BuildingRotation
+): void {
+  // Water pool base matching rotated footprint (3x2 or 2x3)
+  drawIsoBox(
+    ctx,
+    b.x + 0.06,
+    b.y + 0.06,
+    b.width - 0.12,
+    b.height - 0.12,
+    0,
+    4,
+    '#38BDF8',
+    '#0284C7',
+    '#0369A1'
+  );
+  drawIsoBox(
+    ctx,
+    b.x + 0.16,
+    b.y + 0.16,
+    b.width - 0.32,
+    b.height - 0.32,
+    4,
+    2,
+    '#7DD3FC',
+    '#0EA5E9',
+    '#0284C7'
+  );
 
-  // Elevated waterfall ramp on one side
-  drawIsoBox(ctx, b.x + 0.22, b.y + 0.35, 0.9, 1.3, 6, 22, '#94A3B8', '#64748B', '#475569');
-  drawIsoBox(ctx, b.x + 0.3, b.y + 0.45, 0.72, 1.1, 28, 3, '#38BDF8', '#0EA5E9', '#0284C7');
+  // Elevated waterfall ramp & chute oriented by rotation (0..3)
+  let rampX = b.x + 0.22;
+  let rampY = b.y + 0.35;
+  let rampW = 0.9;
+  let rampH = 1.3;
+  let topGrid = { x: b.x + 0.65, y: b.y + 1.0 };
+  let botGrid = { x: b.x + 1.5, y: b.y + 1.0 };
 
-  const dropBase = gridToWorld(b.x + 1.4, b.y + 1.0, 6);
-  const topRamp = gridToWorld(b.x + 0.65, b.y + 1.0, 30);
+  if (rot === 1) {
+    rampX = b.x + 0.35;
+    rampY = b.y + 0.22;
+    rampW = 1.3;
+    rampH = 0.9;
+    topGrid = { x: b.x + 1.0, y: b.y + 0.65 };
+    botGrid = { x: b.x + 1.0, y: b.y + 1.5 };
+  } else if (rot === 2) {
+    rampX = b.x + b.width - 1.12;
+    rampY = b.y + 0.35;
+    rampW = 0.9;
+    rampH = 1.3;
+    topGrid = { x: b.x + b.width - 0.65, y: b.y + 1.0 };
+    botGrid = { x: b.x + b.width - 1.5, y: b.y + 1.0 };
+  } else if (rot === 3) {
+    rampX = b.x + 0.35;
+    rampY = b.y + b.height - 1.12;
+    rampW = 1.3;
+    rampH = 0.9;
+    topGrid = { x: b.x + 1.0, y: b.y + b.height - 0.65 };
+    botGrid = { x: b.x + 1.0, y: b.y + b.height - 1.5 };
+  }
+
+  drawIsoBox(ctx, rampX, rampY, rampW, rampH, 6, 22, '#94A3B8', '#64748B', '#475569');
+  drawIsoBox(
+    ctx,
+    rampX + 0.08,
+    rampY + 0.08,
+    rampW - 0.16,
+    rampH - 0.16,
+    28,
+    3,
+    '#38BDF8',
+    '#0EA5E9',
+    '#0284C7'
+  );
+
+  const dropBase = gridToWorld(botGrid.x, botGrid.y, 6);
+  const topRamp = gridToWorld(topGrid.x, topGrid.y, 30);
 
   // Waterfall chute line
   ctx.strokeStyle = '#BAE6FD';

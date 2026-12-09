@@ -529,6 +529,7 @@ export class ParkSimulation {
 
     this.scatterPerimeterTrees();
     this.recomputeConnectivity();
+    this.cleanupStrandedVisitors();
     this.recomputeRating();
 
     for (let i = 0; i < 4; i++) {
@@ -581,6 +582,7 @@ export class ParkSimulation {
 
     this.scatterPerimeterTrees();
     this.recomputeConnectivity();
+    this.cleanupStrandedVisitors();
     this.recomputeRating();
 
     // Showcase patrolling employees in live diorama
@@ -1025,11 +1027,20 @@ export class ParkSimulation {
     return false;
   }
 
+  private getRotatedSize(kind: BuildableKind, rotation: BuildingRotation): { width: number; height: number } {
+    const def = BUILDING_CATALOG[kind];
+    if (rotation % 2 === 1) {
+      return { width: def.height, height: def.width };
+    }
+    return { width: def.width, height: def.height };
+  }
+
   public checkPlacement(
     tool: ToolId,
     gx: number,
     gy: number,
-    pathStyle: PathStyle = 'stone'
+    pathStyle: PathStyle = 'stone',
+    rotation: BuildingRotation = 0
   ): PlacementCheck {
     if (tool === 'select' || tool === 'demolish' || tool === 'move') {
       return { valid: true, cost: 0, width: 1, height: 1 };
@@ -1060,18 +1071,19 @@ export class ParkSimulation {
     }
 
     const def = BUILDING_CATALOG[tool];
+    const { width: w, height: h } = this.getRotatedSize(tool, rotation);
     if (this.gameMode !== 'sandbox' && def.unlockLevel > this.parkLevel) {
       return {
         valid: false,
         reason: `Desbloqueia no Nível ${def.unlockLevel}`,
         cost: def.cost,
-        width: def.width,
-        height: def.height,
+        width: w,
+        height: h,
       };
     }
 
-    for (let dx = 0; dx < def.width; dx++) {
-      for (let dy = 0; dy < def.height; dy++) {
+    for (let dx = 0; dx < w; dx++) {
+      for (let dy = 0; dy < h; dy++) {
         const tx = gx + dx;
         const ty = gy + dy;
         if (!isInBounds(tx, ty)) {
@@ -1079,8 +1091,8 @@ export class ParkSimulation {
             valid: false,
             reason: 'Fora do terreno',
             cost: def.cost,
-            width: def.width,
-            height: def.height,
+            width: w,
+            height: h,
           };
         }
         if (!this.isTileUnlocked(tx, ty)) {
@@ -1088,8 +1100,8 @@ export class ParkSimulation {
             valid: false,
             reason: 'Lote bloqueado',
             cost: def.cost,
-            width: def.width,
-            height: def.height,
+            width: w,
+            height: h,
           };
         }
         if (this.isTileOccupied(tx, ty)) {
@@ -1097,8 +1109,8 @@ export class ParkSimulation {
             valid: false,
             reason: 'Espaço ocupado',
             cost: def.cost,
-            width: def.width,
-            height: def.height,
+            width: w,
+            height: h,
           };
         }
       }
@@ -1109,27 +1121,35 @@ export class ParkSimulation {
         valid: false,
         reason: 'Dinheiro insuficiente',
         cost: def.cost,
-        width: def.width,
-        height: def.height,
+        width: w,
+        height: h,
       };
     }
 
     return {
       valid: true,
       cost: def.cost,
-      width: def.width,
-      height: def.height,
+      width: w,
+      height: h,
     };
   }
 
-  public checkMovePlacement(buildingId: string, gx: number, gy: number): PlacementCheck {
+  public checkMovePlacement(
+    buildingId: string,
+    gx: number,
+    gy: number,
+    rotation?: BuildingRotation
+  ): PlacementCheck {
     const b = this.buildings.find((item) => item.id === buildingId);
     if (!b || b.kind === 'entrance') {
       return { valid: false, reason: 'Não pode mover', cost: 0, width: 1, height: 1 };
     }
 
-    for (let dx = 0; dx < b.width; dx++) {
-      for (let dy = 0; dy < b.height; dy++) {
+    const effRot = rotation ?? b.rotation ?? 0;
+    const { width: w, height: h } = this.getRotatedSize(b.kind, effRot);
+
+    for (let dx = 0; dx < w; dx++) {
+      for (let dy = 0; dy < h; dy++) {
         const tx = gx + dx;
         const ty = gy + dy;
         if (!isInBounds(tx, ty)) {
@@ -1137,8 +1157,8 @@ export class ParkSimulation {
             valid: false,
             reason: 'Fora do terreno',
             cost: 0,
-            width: b.width,
-            height: b.height,
+            width: w,
+            height: h,
           };
         }
         if (!this.isTileUnlocked(tx, ty)) {
@@ -1146,8 +1166,8 @@ export class ParkSimulation {
             valid: false,
             reason: 'Lote bloqueado',
             cost: 0,
-            width: b.width,
-            height: b.height,
+            width: w,
+            height: h,
           };
         }
         if (this.isTileOccupied(tx, ty, b.id)) {
@@ -1155,8 +1175,8 @@ export class ParkSimulation {
             valid: false,
             reason: 'Espaço ocupado',
             cost: 0,
-            width: b.width,
-            height: b.height,
+            width: w,
+            height: h,
           };
         }
       }
@@ -1165,15 +1185,32 @@ export class ParkSimulation {
     return {
       valid: true,
       cost: 0,
-      width: b.width,
-      height: b.height,
+      width: w,
+      height: h,
     };
   }
 
   public rotateBuildingById(buildingId: string): boolean {
     const b = this.buildings.find((item) => item.id === buildingId);
     if (!b || b.kind === 'entrance') return false;
-    b.rotation = ((b.rotation + 1) % 4) as BuildingRotation;
+    const nextRot = ((b.rotation + 1) % 4) as BuildingRotation;
+    const check = this.checkMovePlacement(b.id, b.x, b.y, nextRot);
+    if (!check.valid) {
+      sound.playError();
+      this.spawnFloatingText(
+        b.x + b.width * 0.5,
+        b.y + b.height * 0.5,
+        check.reason ?? 'Sem espaço para girar',
+        '#DC2626',
+        32
+      );
+      return false;
+    }
+    b.rotation = nextRot;
+    b.width = check.width;
+    b.height = check.height;
+    this.removeTreesInRect(b.x, b.y, b.width, b.height);
+    this.recomputeConnectivity();
     sound.playClick();
     return true;
   }
@@ -1187,15 +1224,18 @@ export class ParkSimulation {
     const b = this.buildings.find((item) => item.id === buildingId);
     if (!b || b.kind === 'entrance') return false;
 
+    const effRot = rotation ?? b.rotation ?? 0;
+    const check = this.checkMovePlacement(buildingId, gx, gy, effRot);
+    if (!check.valid) return false;
+
     if (b.x === gx && b.y === gy) {
-      if (rotation !== undefined) b.rotation = rotation;
+      b.rotation = effRot;
+      b.width = check.width;
+      b.height = check.height;
       this.selection = null;
       sound.playClick();
       return true;
     }
-
-    const check = this.checkMovePlacement(buildingId, gx, gy);
-    if (!check.valid) return false;
 
     for (const v of this.visitors) {
       if (
@@ -1224,9 +1264,11 @@ export class ParkSimulation {
     b.queue = [];
     b.cycleTimer = 0;
 
-    this.removeTreesInRect(gx, gy, b.width, b.height);
+    this.removeTreesInRect(gx, gy, check.width, check.height);
     b.x = gx;
     b.y = gy;
+    b.width = check.width;
+    b.height = check.height;
     if (rotation !== undefined) {
       b.rotation = rotation;
     }
@@ -1234,6 +1276,7 @@ export class ParkSimulation {
 
     this.selection = null;
     this.recomputeConnectivity();
+    this.cleanupStrandedVisitors();
     this.recomputeRating();
 
     const def = BUILDING_CATALOG[b.kind];
@@ -1262,7 +1305,7 @@ export class ParkSimulation {
     rotation: BuildingRotation = 0,
     pathStyle: PathStyle = 'stone'
   ): boolean {
-    const check = this.checkPlacement(tool, gx, gy, pathStyle);
+    const check = this.checkPlacement(tool, gx, gy, pathStyle, rotation);
     if (!check.valid) return false;
 
     if (tool === 'path') {
@@ -1285,15 +1328,19 @@ export class ParkSimulation {
       const def = BUILDING_CATALOG[tool];
       this.money -= def.cost;
       this.currentDayFinance.constructionExpense += def.cost;
-      this.removeTreesInRect(gx, gy, def.width, def.height);
+      this.removeTreesInRect(gx, gy, check.width, check.height);
 
-      const building = this.createBuildingInstance(tool, gx, gy, this.simTime, { rotation });
+      const building = this.createBuildingInstance(tool, gx, gy, this.simTime, {
+        rotation,
+        width: check.width,
+        height: check.height,
+      });
       this.buildings.push(building);
       this.recomputeConnectivity();
       this.recomputeRating();
 
-      const cx = gx + def.width / 2;
-      const cy = gy + def.height / 2;
+      const cx = gx + check.width / 2;
+      const cy = gy + check.height / 2;
       this.spawnBurst(cx, cy, def.accentColor, 14);
       this.spawnFloatingText(cx, cy, `-R$ ${def.cost}`, '#DC2626', 28);
       sound.playBuildStructure();
@@ -1323,6 +1370,7 @@ export class ParkSimulation {
       const refund = Math.round(PATH_COST * 0.5);
       this.money += refund;
       this.recomputeConnectivity();
+      this.cleanupStrandedVisitors();
       this.spawnBurst(gx + 0.5, gy + 0.5, '#D2C6AC', 7);
       this.spawnFloatingText(gx + 0.5, gy + 0.5, `+R$ ${refund}`, '#16A34A', 18);
       sound.playDemolish();
@@ -1330,6 +1378,30 @@ export class ParkSimulation {
     }
 
     return false;
+  }
+
+  private cleanupStrandedVisitors(): void {
+    const survivors: Visitor[] = [];
+    for (const v of this.visitors) {
+      if (v.state === 'USING_BUILDING' || v.state === 'QUEUING') {
+        survivors.push(v);
+        continue;
+      }
+      const k = tileKey(Math.floor(v.x), Math.floor(v.y));
+      const onReachablePath =
+        this.paths.has(k) &&
+        (this.reachablePaths.size === 0 || this.reachablePaths.has(k));
+      if (!onReachablePath) {
+        this.visitorMap.delete(v.id);
+        if (this.selection?.type === 'visitor' && this.selection.id === v.id) {
+          this.selection = null;
+        }
+        this.spawnBurst(v.x, v.y, '#94A3B8', 5);
+        continue;
+      }
+      survivors.push(v);
+    }
+    this.visitors = survivors;
   }
 
   public demolishBuildingById(id: string): boolean {
@@ -1370,6 +1442,7 @@ export class ParkSimulation {
     }
 
     this.recomputeConnectivity();
+    this.cleanupStrandedVisitors();
     this.recomputeRating();
     const cx = b.x + b.width / 2;
     const cy = b.y + b.height / 2;
