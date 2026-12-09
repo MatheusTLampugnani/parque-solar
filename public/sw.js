@@ -1,4 +1,4 @@
-const CACHE_NAME = 'parque-solar-v1';
+const CACHE_NAME = 'parque-solar-v2';
 
 const APP_SHELL = [
   '/',

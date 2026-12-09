@@ -160,6 +160,18 @@ export default function App() {
     if (!supabase) return;
     let active = true;
 
+    const searchParams = new URLSearchParams(window.location.search);
+    const hashParams = new URLSearchParams(window.location.hash.replace(/^#/, ''));
+    const oauthErr =
+      searchParams.get('error_description') ||
+      hashParams.get('error_description') ||
+      searchParams.get('error') ||
+      hashParams.get('error');
+    if (oauthErr) {
+      setCloudError(`Erro no login Google: ${oauthErr}`);
+      window.history.replaceState({}, document.title, window.location.pathname);
+    }
+
     const applySessionUser = async (user: { id: string; email?: string; user_metadata?: Record<string, unknown> } | null) => {
       if (!active) return;
       if (!user) {
@@ -174,16 +186,26 @@ export default function App() {
           : typeof user.user_metadata?.name === 'string'
             ? user.user_metadata.name
             : undefined;
+      setCloudError(null);
       setCloudUser({ id: user.id, email: user.email, name: metaName });
       setCloudSyncing(true);
-      await syncAllSlotsWithCloud(user.id);
+      const syncRes = await syncAllSlotsWithCloud(user.id);
       if (active) {
         setCloudSyncing(false);
+        if (syncRes.error) {
+          setCloudError(`Erro ao sincronizar saves: ${syncRes.error}`);
+        }
         refreshSlots();
+        if (window.location.hash.includes('access_token=') || window.location.search.includes('code=')) {
+          window.history.replaceState({}, document.title, window.location.pathname);
+        }
       }
     };
 
-    void supabase.auth.getSession().then(({ data }) => {
+    void supabase.auth.getSession().then(({ data, error }) => {
+      if (error && active) {
+        setCloudError(`Erro de sessão: ${error.message}`);
+      }
       void applySessionUser(data.session?.user ?? null);
     });
 
