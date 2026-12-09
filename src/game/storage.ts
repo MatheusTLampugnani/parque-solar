@@ -23,7 +23,7 @@ export async function signInWithGoogle(): Promise<{ error?: string }> {
   const { error } = await supabase.auth.signInWithOAuth({
     provider: 'google',
     options: {
-      redirectTo: window.location.origin,
+      redirectTo: `${window.location.origin}/`,
     },
   });
   return error ? { error: error.message } : {};
@@ -114,8 +114,8 @@ function isValidSaveData(parsed: unknown): parsed is SaveDataV3 {
  * Synchronizes all local save slots with Supabase for the signed-in user.
  * Never overwrites newer local or cloud progress: always picks the higher `savedAt`.
  */
-export async function syncAllSlotsWithCloud(userId: string): Promise<void> {
-  if (!supabase) return;
+export async function syncAllSlotsWithCloud(userId: string): Promise<{ error?: string }> {
+  if (!supabase) return {};
   setCloudUserId(userId);
 
   try {
@@ -124,7 +124,10 @@ export async function syncAllSlotsWithCloud(userId: string): Promise<void> {
       .select('slot, save_data')
       .eq('user_id', userId);
 
-    if (error || !rows) return;
+    if (error) {
+      return { error: error.message };
+    }
+    if (!rows) return {};
 
     const cloudMap = new Map<number, SaveDataV3>();
     for (const row of rows as Array<{ slot: number; save_data: unknown }>) {
@@ -143,8 +146,9 @@ export async function syncAllSlotsWithCloud(userId: string): Promise<void> {
         await upsertCloudSlot(userId, slot, localData);
       }
     }
-  } catch {
-    // Offline or network error: keep localStorage untouched
+    return {};
+  } catch (err) {
+    return { error: err instanceof Error ? err.message : 'Falha ao sincronizar com a nuvem.' };
   }
 }
 
