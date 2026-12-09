@@ -1,6 +1,8 @@
 import React from 'react';
 import {
   Award,
+  Cloud,
+  CloudOff,
   CloudRain,
   FastForward,
   HardHat,
@@ -31,6 +33,8 @@ interface TopHudProps {
   reviewsOpen: boolean;
   staffOpen: boolean;
   saveFeedback: string | null;
+  cloudEnabled?: boolean;
+  cloudUser?: { email?: string; name?: string } | null;
   onSetSpeed: (speed: GameSpeed) => void;
   onOpenEntrance: () => void;
   onToggleFinance: () => void;
@@ -52,6 +56,8 @@ export const TopHud: React.FC<TopHudProps> = ({
   reviewsOpen,
   staffOpen,
   saveFeedback,
+  cloudEnabled = false,
+  cloudUser = null,
   onSetSpeed,
   onOpenEntrance,
   onToggleFinance,
@@ -294,6 +300,29 @@ export const TopHud: React.FC<TopHudProps> = ({
             >
               <Menu className="w-4 h-4" />
             </button>
+            {cloudEnabled && (
+              <button
+                type="button"
+                onClick={onOpenMenu}
+                title={
+                  cloudUser
+                    ? `Conectado ao Google: ${cloudUser.email || cloudUser.name || 'Ativo'}`
+                    : 'Não conectado ao Google (save apenas local)'
+                }
+                aria-label={cloudUser ? 'Conectado ao Google' : 'Não conectado ao Google'}
+                className={`park-btn h-9 w-8 landscape-short:h-7 landscape-short:w-7 rounded-lg landscape-short:rounded-md inline-flex items-center justify-center cursor-pointer shrink-0 ${
+                  cloudUser
+                    ? 'bg-[#DCFCE7] text-[#15803D]'
+                    : 'bg-[#EFE9DA] text-[#8A8375]'
+                }`}
+              >
+                {cloudUser ? (
+                  <Cloud className="w-3.5 h-3.5" />
+                ) : (
+                  <CloudOff className="w-3.5 h-3.5" />
+                )}
+              </button>
+            )}
           </div>
 
           {/* Desktop / Tablet / Landscape Clock + Speed + Actions */}
@@ -341,6 +370,31 @@ export const TopHud: React.FC<TopHudProps> = ({
           </div>
 
           <div className="hidden sm:flex park-panel rounded-xl landscape-short:rounded-lg p-1 landscape-short:p-0.5 items-center gap-1 landscape-short:gap-0.5 min-h-[44px] landscape-short:min-h-[34px]">
+            {cloudEnabled && (
+              <button
+                type="button"
+                onClick={onOpenMenu}
+                className={`park-btn h-9 landscape-short:h-7 px-2 landscape-short:px-1.5 rounded-lg landscape-short:rounded-md inline-flex items-center gap-1 text-xs font-semibold cursor-pointer shrink-0 ${
+                  cloudUser
+                    ? 'bg-[#DCFCE7] hover:bg-[#BBF7D0] text-[#15803D]'
+                    : 'bg-[#F6F1E4] hover:bg-[#ECE4D2] text-[#7A7468]'
+                }`}
+                title={
+                  cloudUser
+                    ? `Conectado ao Google (${cloudUser.email || cloudUser.name || 'Ativo'})`
+                    : 'Não conectado ao Google (save apenas local)'
+                }
+              >
+                {cloudUser ? (
+                  <Cloud className="w-3.5 h-3.5" />
+                ) : (
+                  <CloudOff className="w-3.5 h-3.5" />
+                )}
+                <span className="hidden xl:inline landscape-short:hidden">
+                  {cloudUser ? 'Google' : 'Local'}
+                </span>
+              </button>
+            )}
             <button
               type="button"
               onClick={onSave}
