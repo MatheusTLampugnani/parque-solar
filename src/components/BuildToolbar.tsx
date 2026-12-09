@@ -551,13 +551,13 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
 
   return (
     <div
-      className={`fixed bottom-[calc(0.5rem+env(safe-area-inset-bottom))] sm:bottom-2.5 left-[calc(0.5rem+env(safe-area-inset-left))] right-[calc(0.5rem+env(safe-area-inset-right))] sm:left-2.5 sm:right-2.5 z-20 ${
-        hiddenOnMobile ? 'hidden sm:flex' : 'flex'
-      } flex-col items-center gap-1.5 pointer-events-none`}
+      className={`fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] sm:bottom-[max(0.625rem,env(safe-area-inset-bottom))] landscape-short:bottom-[max(0.375rem,env(safe-area-inset-bottom))] left-[max(0.5rem,env(safe-area-inset-left))] right-[max(0.5rem,env(safe-area-inset-right))] sm:left-[max(0.625rem,env(safe-area-inset-left))] sm:right-[max(0.625rem,env(safe-area-inset-right))] z-20 ${
+        hiddenOnMobile ? 'hidden sm:flex landscape-short:hidden' : 'flex'
+      } flex-col items-center gap-1.5 landscape-short:gap-1 pointer-events-none`}
     >
       {/* Slim Category Selector + Contextual Path Style / Rotate Controls */}
-      <div className="flex items-center gap-1.5 pointer-events-auto max-w-full overflow-x-auto no-scrollbar touch-scroll-x">
-        <div className="park-panel rounded-xl p-1 flex items-center gap-1 shrink-0">
+      <div className="flex items-center gap-1.5 landscape-short:gap-1 pointer-events-auto max-w-full overflow-x-auto no-scrollbar touch-scroll-x">
+        <div className="park-panel rounded-xl landscape-short:rounded-lg p-1 landscape-short:p-0.5 flex items-center gap-1 landscape-short:gap-0.5 shrink-0">
           {(['ride', 'service', 'scenery'] as ToolbarCategory[]).map((cat) => {
             const isCurrent = activeCategory === cat;
             const unlocked = countUnlocked(cat);
@@ -569,7 +569,7 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
                 type="button"
                 onClick={() => onSelectCategory(cat)}
                 title={`${CATEGORY_LABELS[cat]} (Tab para alternar)`}
-                className={`park-btn h-8 sm:h-7 px-3 rounded-lg text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap transition-colors ${
+                className={`park-btn h-8 sm:h-7 landscape-short:h-6 px-3 landscape-short:px-2 rounded-lg landscape-short:rounded-md text-xs landscape-short:text-[11px] font-bold inline-flex items-center gap-1.5 landscape-short:gap-1 cursor-pointer whitespace-nowrap transition-colors ${
                   isCurrent
                     ? 'bg-[#E54D3C] text-[#FFFDF7] shadow-xs'
                     : 'text-[#4F4B42] hover:text-[#2B2A27] hover:bg-[#EFE9DA]'
@@ -577,7 +577,7 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
               >
                 <span>{CATEGORY_LABELS[cat]}</span>
                 <span
-                  className={`font-mono-num text-[10.5px] ${
+                  className={`font-mono-num text-[10.5px] landscape-short:text-[9.5px] ${
                     isCurrent ? 'text-[#FFE2DD]' : 'text-[#8A8375]'
                   }`}
                 >
@@ -598,7 +598,7 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
         </div>
 
         {activeTool === 'path' && (
-          <div className="park-panel rounded-xl p-1 flex items-center gap-1 shrink-0">
+          <div className="park-panel rounded-xl landscape-short:rounded-lg p-1 landscape-short:p-0.5 flex items-center gap-1 landscape-short:gap-0.5 shrink-0">
             {(['stone', 'brick', 'wood'] as PathStyle[]).map((styleId) => {
               const info = PATH_STYLES_CATALOG[styleId];
               const selected = pathStyle === styleId;
@@ -608,7 +608,7 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
                   type="button"
                   onClick={() => onSelectPathStyle(styleId)}
                   title={`Piso de ${info.label} (repintar caminho existente é grátis)`}
-                  className={`park-btn h-8 sm:h-7 px-2.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap ${
+                  className={`park-btn h-8 sm:h-7 landscape-short:h-6 px-2.5 landscape-short:px-2 rounded-lg landscape-short:rounded-md text-xs landscape-short:text-[11px] font-semibold inline-flex items-center gap-1.5 landscape-short:gap-1 cursor-pointer whitespace-nowrap ${
                     selected
                       ? 'bg-[#2B2A27] text-[#FFFDF7]'
                       : 'text-[#4F4B42] hover:bg-[#EFE9DA]'
@@ -630,17 +630,17 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
             type="button"
             onClick={onRotatePlacement}
             title="Girar direção da construção (R)"
-            className="park-panel park-btn h-10 sm:h-9 px-3 rounded-xl text-xs font-bold text-[#2B2A27] hover:bg-[#F5EFE2] inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
+            className="park-panel park-btn h-10 sm:h-9 landscape-short:h-7 px-3 landscape-short:px-2.5 rounded-xl landscape-short:rounded-lg text-xs landscape-short:text-[11px] font-bold text-[#2B2A27] hover:bg-[#F5EFE2] inline-flex items-center gap-1.5 landscape-short:gap-1 cursor-pointer whitespace-nowrap shrink-0"
           >
             <RotateCw className="w-3.5 h-3.5 text-[#E54D3C]" />
             <span>Girar ({rotLabels[placementRotation]})</span>
-            <span className="hidden sm:inline font-mono-num text-[10.5px] text-[#8A8375]">R</span>
+            <span className="hidden sm:inline touch-device:hidden landscape-short:hidden font-mono-num text-[10.5px] text-[#8A8375]">R</span>
           </button>
         )}
       </div>
 
       {/* Main Tool Dock */}
-      <div className="park-panel rounded-2xl p-1.5 flex items-center gap-1 overflow-x-auto no-scrollbar touch-scroll-x max-w-full pointer-events-auto">
+      <div className="park-panel rounded-2xl landscape-short:rounded-xl p-1.5 landscape-short:p-1 flex items-center gap-1 landscape-short:gap-0.5 overflow-x-auto no-scrollbar touch-scroll-x max-w-full pointer-events-auto">
         {/* Core Utilities Grouped Together: Inspect + Path + Move + Demolish */}
         <ToolButton
           id="select"
@@ -680,7 +680,7 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
           onClick={() => onSelectTool('demolish')}
         />
 
-        <div className="w-px h-9 bg-[#E3DBC9] mx-0.5 shrink-0" aria-hidden="true" />
+        <div className="w-px h-9 landscape-short:h-7 bg-[#E3DBC9] mx-0.5 shrink-0" aria-hidden="true" />
 
         {/* Active Category Items */}
         {visibleCategoryItems.map((kind, idx) => {
@@ -712,7 +712,7 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
             />
           );
         })}
-
+        
         {!isSandbox && (hiddenFutureCount > 0 || showFutureLocked) && (
           <button
             type="button"
@@ -722,10 +722,10 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
                 ? 'Ocultar itens de níveis futuros'
                 : `Mostrar mais ${hiddenFutureCount} itens de níveis futuros`
             }
-            className="park-btn flex flex-col items-center justify-center min-w-[52px] h-[58px] px-1.5 rounded-xl border border-dashed border-[#D7CEBC] hover:bg-[#F5EFE2] text-[#6E695E] cursor-pointer shrink-0"
+            className="park-btn flex flex-col items-center justify-center min-w-[52px] landscape-short:min-w-[44px] h-[58px] landscape-short:h-[46px] px-1.5 rounded-xl landscape-short:rounded-lg border border-dashed border-[#D7CEBC] hover:bg-[#F5EFE2] text-[#6E695E] cursor-pointer shrink-0"
           >
             <Lock className="w-3.5 h-3.5 text-[#8A8375]" />
-            <span className="text-[10px] font-bold mt-1 whitespace-nowrap">
+            <span className="text-[10px] landscape-short:text-[9px] font-bold mt-1 landscape-short:mt-0.5 whitespace-nowrap">
               {showFutureLocked ? 'Menos' : `+${hiddenFutureCount}`}
             </span>
           </button>
@@ -765,7 +765,7 @@ const ToolButton: React.FC<ToolButtonProps> = ({
       type="button"
       onClick={onClick}
       title={tooltip ?? `${label} (${hotkey})${cost ? ` — R$ ${cost}` : ''}`}
-      className={`park-btn relative flex flex-col items-center justify-center min-w-[64px] sm:min-w-[72px] h-[58px] px-1.5 rounded-xl border cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27] ${
+      className={`park-btn relative flex flex-col items-center justify-center min-w-[64px] sm:min-w-[72px] landscape-short:min-w-[56px] h-[58px] landscape-short:h-[46px] px-1.5 landscape-short:px-1 rounded-xl landscape-short:rounded-lg border cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27] ${
         active
           ? 'bg-[#FFF3D1] border-[#E54D3C] text-[#2B2A27] shadow-[inset_0_0_0_1px_#E54D3C]'
           : isLocked
@@ -773,26 +773,26 @@ const ToolButton: React.FC<ToolButtonProps> = ({
             : 'bg-transparent border-transparent hover:bg-[#F5EFE2] text-[#3D3A34]'
       } ${unaffordable && !active ? 'opacity-65' : ''}`}
     >
-      <span className="hidden sm:inline absolute top-1 left-1.5 text-[10px] font-mono-num font-semibold text-[#8A8375]">
+      <span className="hidden sm:inline touch-device:hidden landscape-short:hidden absolute top-1 left-1.5 text-[10px] font-mono-num font-semibold text-[#8A8375]">
         {hotkey}
       </span>
       {isLocked && (
-        <Lock className="w-3 h-3 text-[#B45309] absolute top-1.5 right-1.5" aria-hidden="true" />
+        <Lock className="w-3 h-3 landscape-short:w-2.5 landscape-short:h-2.5 text-[#B45309] absolute top-1.5 right-1.5 landscape-short:top-1 landscape-short:right-1" aria-hidden="true" />
       )}
-      <div className={`mt-0.5 ${isLocked ? 'opacity-45 grayscale-[35%]' : ''}`}>
+      <div className={`mt-0.5 landscape-short:mt-0 landscape-short:scale-85 ${isLocked ? 'opacity-45 grayscale-[35%]' : ''}`}>
         <ToolGlyph kind={id} />
       </div>
-      <span className="text-[10.5px] font-semibold leading-tight whitespace-nowrap mt-0.5">
+      <span className="text-[10.5px] landscape-short:text-[9.5px] font-semibold leading-tight whitespace-nowrap mt-0.5 landscape-short:mt-0">
         {label}
       </span>
       {isLocked ? (
-        <span className="font-mono-num text-[10px] font-bold leading-none mt-0.5 text-[#B45309]">
+        <span className="font-mono-num text-[10px] landscape-short:text-[9px] font-bold leading-none mt-0.5 landscape-short:mt-0 text-[#B45309]">
           Nv. {lockedLevel}
         </span>
       ) : (
         cost !== undefined && (
           <span
-            className={`font-mono-num text-[10px] font-bold leading-none mt-0.5 ${
+            className={`font-mono-num text-[10px] landscape-short:text-[9px] font-bold leading-none mt-0.5 landscape-short:mt-0 ${
               unaffordable ? 'text-[#DC2626]' : 'text-[#5C574D]'
             }`}
           >

@@ -78,8 +78,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   if (!building && !visitor && !staff && !plot) return null;
 
   return (
-    <aside className="fixed inset-x-2 bottom-[calc(0.5rem+env(safe-area-inset-bottom))] z-30 max-h-[66dvh] sm:inset-x-auto sm:bottom-auto sm:top-[62px] sm:right-2.5 sm:z-20 sm:w-[312px] sm:max-h-[calc(100dvh-182px)] overflow-y-auto touch-scroll-y park-panel rounded-2xl p-4 pointer-events-auto">
-      <div className="w-10 h-1 rounded-full bg-[#D7CEBC] mx-auto mb-2.5 sm:hidden" aria-hidden="true" />
+    <aside className="fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-30 max-h-[66dvh] sm:inset-x-auto sm:bottom-auto sm:top-[62px] sm:right-[max(0.625rem,env(safe-area-inset-right))] sm:z-20 sm:w-[312px] sm:max-h-[calc(100dvh-182px)] landscape-short:inset-x-auto landscape-short:top-[max(2.75rem,calc(env(safe-area-inset-top)+2.4rem))] landscape-short:right-[max(0.5rem,env(safe-area-inset-right))] landscape-short:bottom-[max(0.375rem,env(safe-area-inset-bottom))] landscape-short:max-h-none landscape-short:w-[min(312px,48vw)] landscape-short:p-3 landscape-short:z-30 overflow-y-auto touch-scroll-y park-panel rounded-2xl landscape-short:rounded-xl p-4 pointer-events-auto">
+      <div className="w-10 h-1 rounded-full bg-[#D7CEBC] mx-auto mb-2.5 sm:hidden landscape-short:hidden" aria-hidden="true" />
       {building && (
         <BuildingInspector
           building={building}
