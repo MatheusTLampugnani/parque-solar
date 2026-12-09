@@ -1388,7 +1388,7 @@ function drawBuilding(
   // Subtle golden upgrade stars for Level 2 & Level 3 rides/shops
   if (b.kind !== 'entrance' && b.level >= 2) {
     const badge = gridToWorld(b.x + b.width * 0.5, b.y + b.height * 0.5, 10);
-    const stars = b.level === 3 ? '★★' : '★';
+    const stars = b.level === 3 ? '★★★' : '★★';
     ctx.font = '700 10px "Plus Jakarta Sans", sans-serif';
     ctx.textAlign = 'center';
     ctx.lineWidth = 2.6;

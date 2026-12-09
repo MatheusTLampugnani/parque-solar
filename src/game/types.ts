@@ -20,6 +20,12 @@ export interface ActiveParkEvent {
   title: string;
   description: string;
   day: number;
+  goalLabel?: string;
+  current?: number;
+  target?: number;
+  rewardMoney?: number;
+  rewardXp?: number;
+  completed?: boolean;
 }
 
 export interface DailyFinanceRecord {
@@ -67,6 +73,8 @@ export interface SaveSlotSummary {
   money: number;
   parkLevel: number;
   parkRating: number;
+  parkStars: number;
+  prestigeCount: number;
   buildingCount: number;
   savedAt: number | null;
 }
@@ -138,6 +146,48 @@ export interface ServiceUpgrades {
   maintenance: number; // 0..3 (reduces ride wear & speeds repairs)
   logistics: number; // 0..3 (increases shop stock & reduces restock cost)
   training: number; // 0..3 (increases staff speed & efficiency)
+}
+
+export type ResearchKey =
+  | 'solar_grid'
+  | 'national_marketing'
+  | 'express_lanes'
+  | 'vip_academy';
+
+export interface ParkResearchState {
+  solar_grid: number; // 0..5 (-12% daily upkeep per level)
+  national_marketing: number; // 0..5 (+12% visitor flow & cap per level)
+  express_lanes: number; // 0..4 (+10% ride revenue & faster ride cycles)
+  vip_academy: number; // 0..4 (+15% staff speed & -10% wear per level)
+}
+
+export type ThematicZoneId =
+  | 'food_plaza'
+  | 'thrill_zone'
+  | 'garden_avenue'
+  | 'family_village';
+
+export interface ThematicZoneStatus {
+  id: ThematicZoneId;
+  name: string;
+  description: string;
+  bonusLabel: string;
+  completed: boolean;
+  progressText: string;
+  buildingIds: string[];
+}
+
+export interface ParkStarCriteria {
+  label: string;
+  met: boolean;
+  currentText: string;
+}
+
+export interface ParkStarTierStatus {
+  stars: number;
+  title: string;
+  unlocked: boolean;
+  criteria: ParkStarCriteria[];
 }
 
 export interface ParkLevelDef {
@@ -406,6 +456,12 @@ export interface HudSnapshot {
   dailyStaffWages: number;
   dailyUpkeep: number;
   serviceUpgrades: ServiceUpgrades;
+  research: ParkResearchState;
+  parkStars: number;
+  prestigeCount: number;
+  starTiers: ParkStarTierStatus[];
+  thematicZones: ThematicZoneStatus[];
+  eventBonusDayActive: boolean;
   currentDayFinance: DailyFinanceRecord;
   financeHistory: DailyFinanceRecord[];
   priceGroups: PriceGroupSummary[];
@@ -444,6 +500,10 @@ export interface SaveDataV3 {
   litter?: Array<{ x: number; y: number; count: number }>;
   reviews?: ParkReview[];
   serviceUpgrades?: ServiceUpgrades;
+  research?: ParkResearchState;
+  parkStars?: number;
+  prestigeCount?: number;
+  eventBonusDayUntil?: number;
   staff?: Array<{
     id: string;
     role: StaffRole;

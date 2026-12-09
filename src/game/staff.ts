@@ -21,6 +21,7 @@ export interface StaffWorldAdapter {
   buildings: BuildingInstance[];
   staff: StaffMember[];
   serviceUpgrades: ServiceUpgrades;
+  staffSpeedMult?: number;
   pathCache: PathCache;
   buildingAccessMap: Map<string, { tiles: GridPoint[]; keys: Set<string> }>;
   spendMoney: (amount: number) => boolean;
@@ -49,7 +50,7 @@ function getWorkDurationMultiplier(upgrades: ServiceUpgrades): number {
 }
 
 export function updateAllStaff(world: StaffWorldAdapter, simDt: number): void {
-  const speedMult = getTrainingSpeedMultiplier(world.serviceUpgrades);
+  const speedMult = getTrainingSpeedMultiplier(world.serviceUpgrades) * (world.staffSpeedMult ?? 1);
   const workDurMult = getWorkDurationMultiplier(world.serviceUpgrades);
 
   for (const member of world.staff) {

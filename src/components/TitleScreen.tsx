@@ -164,9 +164,6 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   </svg>
                   <span>Entrar com Google para salvar na nuvem</span>
                 </button>
-                <div className="text-[11px] text-[#6E695E] text-center">
-                  Status atual: <span className="font-semibold text-[#5C574D]">Modo Local (apenas neste aparelho)</span>
-                </div>
               </div>
             )}
             {cloudError && (
@@ -200,11 +197,10 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       setConfirmDeleteSlot(null);
                     }
                   }}
-                  className={`rounded-xl landscape-short:rounded-lg px-3.5 py-2.5 landscape-short:px-2.5 landscape-short:py-1.5 min-h-[56px] landscape-short:min-h-[38px] border-2 transition-colors cursor-pointer flex items-center justify-between gap-2 ${
-                    isSelected
+                  className={`rounded-xl landscape-short:rounded-lg px-3.5 py-2.5 landscape-short:px-2.5 landscape-short:py-1.5 min-h-[56px] landscape-short:min-h-[38px] border-2 transition-colors cursor-pointer flex items-center justify-between gap-2 ${isSelected
                       ? 'bg-[#FFFDF7] border-[#E54D3C] shadow-[0_3px_0_rgba(229,77,60,0.18)]'
                       : 'bg-[#FFFDF7]/92 border-[#DED5C3] hover:border-[#C5B9A2]'
-                  }`}
+                    }`}
                 >
                   <div className="min-w-0">
                     <div className="flex items-center gap-2">
@@ -214,6 +210,8 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                       {s.exists && (
                         <span className="text-[11px] landscape-short:text-[10px] font-semibold text-[#6E695E]">
                           · {s.mode === 'sandbox' ? 'Modo Livre' : 'Carreira'}
+                          {s.parkStars > 0 ? ` · ★ ${s.parkStars}/5` : ''}
+                          {s.prestigeCount > 0 ? ` · P${s.prestigeCount}` : ''}
                         </span>
                       )}
                     </div>
