@@ -1,5 +1,152 @@
+import { supabase } from '../lib/supabase';
 import { SAVE_SLOT_COUNT, SAVE_STORAGE_KEY } from './catalog';
 import { SaveDataV3, SaveSlotSummary } from './types';
+
+const CLOUD_TABLE = 'parque_solar_saves';
+let activeCloudUserId: string | null = null;
+const pendingCloudSaves = new Map<number, SaveDataV3>();
+const cloudTimers = new Map<number, number>();
+
+export function setCloudUserId(userId: string | null): void {
+  activeCloudUserId = userId;
+  if (!userId) {
+    for (const t of cloudTimers.values()) {
+      window.clearTimeout(t);
+    }
+    cloudTimers.clear();
+    pendingCloudSaves.clear();
+  }
+}
+
+export async function signInWithGoogle(): Promise<{ error?: string }> {
+  if (!supabase) return { error: 'Supabase não configurado.' };
+  const { error } = await supabase.auth.signInWithOAuth({
+    provider: 'google',
+    options: {
+      redirectTo: window.location.origin,
+    },
+  });
+  return error ? { error: error.message } : {};
+}
+
+export async function signOutCloud(): Promise<void> {
+  setCloudUserId(null);
+  if (!supabase) return;
+  await supabase.auth.signOut().catch(() => {});
+}
+
+async function upsertCloudSlot(userId: string, slot: number, data: SaveDataV3): Promise<void> {
+  if (!supabase) return;
+  try {
+    await supabase.from(CLOUD_TABLE).upsert(
+      {
+        user_id: userId,
+        slot,
+        save_data: data,
+        updated_at: new Date().toISOString(),
+      },
+      { onConflict: 'user_id,slot' }
+    );
+  } catch {
+    // Ignore transient network errors; localStorage remains intact
+  }
+}
+
+function scheduleCloudSave(slot: number, data: SaveDataV3): void {
+  const userId = activeCloudUserId;
+  if (!supabase || !userId) return;
+
+  pendingCloudSaves.set(slot, data);
+  const existing = cloudTimers.get(slot);
+  if (existing !== undefined) {
+    window.clearTimeout(existing);
+  }
+  const timerId = window.setTimeout(() => {
+    cloudTimers.delete(slot);
+    const payload = pendingCloudSaves.get(slot);
+    if (payload && activeCloudUserId === userId) {
+      pendingCloudSaves.delete(slot);
+      void upsertCloudSlot(userId, slot, payload);
+    }
+  }, 1200);
+  cloudTimers.set(slot, timerId);
+}
+
+export async function flushCloudSaves(): Promise<void> {
+  const userId = activeCloudUserId;
+  if (!supabase || !userId) return;
+  for (const t of cloudTimers.values()) {
+    window.clearTimeout(t);
+  }
+  cloudTimers.clear();
+  const entries = Array.from(pendingCloudSaves.entries());
+  pendingCloudSaves.clear();
+  await Promise.all(entries.map(([slot, data]) => upsertCloudSlot(userId, slot, data)));
+}
+
+function writeSlotLocalOnly(slot: number, data: SaveDataV3): boolean {
+  try {
+    const serialized = JSON.stringify(data);
+    window.localStorage.setItem(getSlotStorageKey(slot), serialized);
+    if (slot === 1) {
+      window.localStorage.setItem(SAVE_STORAGE_KEY, serialized);
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function isValidSaveData(parsed: unknown): parsed is SaveDataV3 {
+  if (!parsed || typeof parsed !== 'object') return false;
+  const candidate = parsed as Partial<SaveDataV3>;
+  return (
+    (candidate.version === 1 ||
+      candidate.version === 2 ||
+      candidate.version === 3 ||
+      candidate.version === 4 ||
+      candidate.version === 5) &&
+    Array.isArray(candidate.buildings)
+  );
+}
+
+/**
+ * Synchronizes all local save slots with Supabase for the signed-in user.
+ * Never overwrites newer local or cloud progress: always picks the higher `savedAt`.
+ */
+export async function syncAllSlotsWithCloud(userId: string): Promise<void> {
+  if (!supabase) return;
+  setCloudUserId(userId);
+
+  try {
+    const { data: rows, error } = await supabase
+      .from(CLOUD_TABLE)
+      .select('slot, save_data')
+      .eq('user_id', userId);
+
+    if (error || !rows) return;
+
+    const cloudMap = new Map<number, SaveDataV3>();
+    for (const row of rows as Array<{ slot: number; save_data: unknown }>) {
+      if (isValidSaveData(row.save_data)) {
+        cloudMap.set(row.slot, row.save_data);
+      }
+    }
+
+    for (let slot = 1; slot <= SAVE_SLOT_COUNT; slot++) {
+      const localData = readSlotData(slot);
+      const cloudData = cloudMap.get(slot) ?? null;
+
+      if (cloudData && (!localData || (cloudData.savedAt ?? 0) > (localData.savedAt ?? 0))) {
+        writeSlotLocalOnly(slot, cloudData);
+      } else if (localData && (!cloudData || (localData.savedAt ?? 0) > (cloudData.savedAt ?? 0))) {
+        await upsertCloudSlot(userId, slot, localData);
+      }
+    }
+  } catch {
+    // Offline or network error: keep localStorage untouched
+  }
+}
 
 export function getSlotStorageKey(slot: number): string {
   return `parque_solar_slot_${slot}`;
@@ -48,16 +195,11 @@ export function readSlotData(slot: number): SaveDataV3 | null {
 }
 
 export function writeSlotData(slot: number, data: SaveDataV3): boolean {
-  try {
-    const serialized = JSON.stringify(data);
-    window.localStorage.setItem(getSlotStorageKey(slot), serialized);
-    if (slot === 1) {
-      window.localStorage.setItem(SAVE_STORAGE_KEY, serialized);
-    }
-    return true;
-  } catch {
-    return false;
+  const ok = writeSlotLocalOnly(slot, data);
+  if (ok) {
+    scheduleCloudSave(slot, data);
   }
+  return ok;
 }
 
 export function deleteSlotData(slot: number): void {
@@ -68,6 +210,23 @@ export function deleteSlotData(slot: number): void {
     }
   } catch {
     // Ignore storage errors
+  }
+
+  const userId = activeCloudUserId;
+  const existing = cloudTimers.get(slot);
+  if (existing !== undefined) {
+    window.clearTimeout(existing);
+    cloudTimers.delete(slot);
+  }
+  pendingCloudSaves.delete(slot);
+
+  if (supabase && userId) {
+    void supabase
+      .from(CLOUD_TABLE)
+      .delete()
+      .eq('user_id', userId)
+      .eq('slot', slot)
+      .then(undefined, () => {});
   }
 }
 

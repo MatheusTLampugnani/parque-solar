@@ -1605,7 +1605,13 @@ export class ParkSimulation {
               pk,
               Math.min(45, (this.sceneryCoveredPaths.get(pk) ?? 0) + val)
             );
-            if (b.kind === 'bench') this.benchCoveredPaths.add(pk);
+            if (
+            b.kind === 'bench' ||
+            b.kind === 'picnic_table' ||
+            b.kind === 'food_court_umbrella'
+          ) {
+            this.benchCoveredPaths.add(pk);
+          }
             if (b.kind === 'lamp_post' || b.kind === 'park_arch') this.lampCoveredPaths.add(pk);
           }
         }

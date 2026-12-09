@@ -1,9 +1,21 @@
 import React, { useState } from 'react';
-import { Compass, Play, Sparkles, Trash2 } from 'lucide-react';
+import { Cloud, Compass, LogOut, Play, Sparkles, Trash2 } from 'lucide-react';
 import { GameMode, SaveSlotSummary } from '../game/types';
+
+export interface CloudUserInfo {
+  id: string;
+  email?: string;
+  name?: string;
+}
 
 interface TitleScreenProps {
   slots: SaveSlotSummary[];
+  cloudEnabled: boolean;
+  cloudUser: CloudUserInfo | null;
+  cloudSyncing: boolean;
+  cloudError: string | null;
+  onSignInGoogle: () => void;
+  onSignOutCloud: () => void;
   onContinueSlot: (slot: number) => void;
   onNewSlot: (slot: number, mode: GameMode) => void;
   onDeleteSlot: (slot: number) => void;
@@ -11,6 +23,12 @@ interface TitleScreenProps {
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   slots,
+  cloudEnabled,
+  cloudUser,
+  cloudSyncing,
+  cloudError,
+  onSignInGoogle,
+  onSignOutCloud,
   onContinueSlot,
   onNewSlot,
   onDeleteSlot,
@@ -95,6 +113,55 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
             Construa atrações, expanda terrenos, cumpra missões e transforme o parque dia e noite.
           </p>
         </div>
+
+        {/* Google Cloud Sync Bar */}
+        {cloudEnabled && (
+          <div className="w-full">
+            {cloudUser ? (
+              <div className="rounded-xl bg-[#FFFDF7]/95 border border-[#D7CEBC] px-3 py-2 flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <Cloud className="w-4 h-4 text-[#15803D] shrink-0" />
+                  <div className="min-w-0">
+                    <div className="text-xs font-bold text-[#2B2A27] truncate">
+                      {cloudUser.name || cloudUser.email || 'Conta Google conectada'}
+                    </div>
+                    <div className="text-[11px] text-[#6E695E] truncate">
+                      {cloudSyncing
+                        ? 'Sincronizando saves na nuvem...'
+                        : 'Saves sincronizados entre dispositivos'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onSignOutCloud}
+                  className="park-btn h-8 px-2.5 rounded-lg hover:bg-[#EFE9DA] text-[#5C574D] text-xs font-semibold inline-flex items-center gap-1 shrink-0 cursor-pointer"
+                  title="Desconectar conta Google"
+                >
+                  <LogOut className="w-3.5 h-3.5" />
+                  <span>Sair</span>
+                </button>
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={onSignInGoogle}
+                className="park-btn w-full h-10 rounded-xl bg-[#FFFDF7] hover:bg-[#F5EFE2] border border-[#D7CEBC] text-[#2B2A27] text-xs font-bold inline-flex items-center justify-center gap-2 shadow-xs cursor-pointer"
+              >
+                <svg viewBox="0 0 24 24" className="w-4 h-4 shrink-0" aria-hidden="true">
+                  <path
+                    fill="#EA4335"
+                    d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.8-5.5 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.1.8 3.9 1.5l2.7-2.6C16.9 3.2 14.7 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12s4.4 9.8 9.8 9.8c5.7 0 9.4-4 9.4-9.6 0-.6-.1-1.1-.2-1.6H12z"
+                  />
+                </svg>
+                <span>Entrar com Google para salvar na nuvem</span>
+              </button>
+            )}
+            {cloudError && (
+              <p className="text-[11px] font-medium text-[#DC2626] mt-1">{cloudError}</p>
+            )}
+          </div>
+        )}
 
         {/* 3 Save Slots Selector */}
         <div className="w-full space-y-2">

@@ -105,6 +105,8 @@ export type BuildingKind =
   | 'flower_bed'
   | 'park_tree'
   | 'bench'
+  | 'picnic_table'
+  | 'food_court_umbrella'
   | 'hedge_fence'
   | 'park_map'
   | 'lamp_post'
