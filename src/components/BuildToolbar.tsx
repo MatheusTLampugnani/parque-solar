@@ -344,6 +344,28 @@ const ToolGlyph: React.FC<{ kind: ToolId }> = ({ kind }) => {
           <rect x="16.5" y="15.5" width="2" height="4.5" fill="#334155" />
         </svg>
       );
+    case 'picnic_table':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <rect x="4.5" y="10" width="15" height="3" rx="1" fill="#D99B52" />
+          <rect x="3" y="14" width="5.5" height="2.4" rx="0.8" fill="#B77942" />
+          <rect x="15.5" y="14" width="5.5" height="2.4" rx="0.8" fill="#B77942" />
+          <rect x="10.5" y="13" width="3" height="6" fill="#475569" />
+          <rect x="5" y="16.4" width="2" height="2.6" fill="#7C4D2B" />
+          <rect x="17" y="16.4" width="2" height="2.6" fill="#7C4D2B" />
+        </svg>
+      );
+    case 'food_court_umbrella':
+      return (
+        <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
+          <polygon points="12,4 20,10 4,10" fill="#E54D3C" />
+          <polygon points="12,4 14.8,10 9.2,10" fill="#FFFDF7" />
+          <rect x="11.2" y="10" width="1.6" height="9" fill="#475569" />
+          <rect x="7.5" y="14" width="9" height="2.2" rx="0.8" fill="#E5DDD0" />
+          <rect x="4.5" y="16" width="3" height="3.5" rx="0.8" fill="#0284C7" />
+          <rect x="16.5" y="16" width="3" height="3.5" rx="0.8" fill="#0284C7" />
+        </svg>
+      );
     case 'hedge_fence':
       return (
         <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">

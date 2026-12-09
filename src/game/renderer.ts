@@ -1323,6 +1323,12 @@ function drawBuilding(
     case 'bench':
       drawBench(ctx, b);
       break;
+    case 'picnic_table':
+      drawPicnicTable(ctx, b);
+      break;
+    case 'food_court_umbrella':
+      drawFoodCourtUmbrella(ctx, b);
+      break;
     case 'hedge_fence':
       drawHedgeFence(ctx, b);
       break;
@@ -3068,6 +3074,55 @@ function drawBench(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
   drawIsoBox(ctx, b.x + legR.x, b.y + legR.y, legR.w, legR.h, 2, 4, '#334155', '#1E293B', '#0F172A');
   drawIsoBox(ctx, b.x + seat.x, b.y + seat.y, seat.w, seat.h, 6, 2.5, '#C68B53', '#A66F3D', '#8C5B2E');
   drawIsoBox(ctx, b.x + back.x, b.y + back.y, back.w, back.h, 8.5, 6.5, '#B77942', '#976030', '#7D4D24');
+}
+
+function drawPicnicTable(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
+  const rot = (b.rotation ?? 0) as BuildingRotation;
+  // Stone patio tile base
+  drawIsoBox(ctx, b.x + 0.08, b.y + 0.08, 0.84, 0.84, 0, 2, '#EDE5D6', '#D5CBB7', '#BFB39C');
+
+  // Two side benches/chairs + central wooden table rotated by b.rotation
+  const chair1 = rotateLocalRect(0.22, 0.14, 0.56, 0.18, 1, rot);
+  const chair2 = rotateLocalRect(0.22, 0.68, 0.56, 0.18, 1, rot);
+  const tableTop = rotateLocalRect(0.18, 0.35, 0.64, 0.3, 1, rot);
+  const leg = rotateLocalRect(0.38, 0.42, 0.24, 0.16, 1, rot);
+
+  drawIsoBox(ctx, b.x + chair1.x, b.y + chair1.y, chair1.w, chair1.h, 2, 4, '#E0A86E', '#C48B50', '#A36E38');
+  drawIsoBox(ctx, b.x + chair2.x, b.y + chair2.y, chair2.w, chair2.h, 2, 4, '#E0A86E', '#C48B50', '#A36E38');
+  drawIsoBox(ctx, b.x + leg.x, b.y + leg.y, leg.w, leg.h, 2, 6, '#475569', '#334155', '#1E293B');
+  drawIsoBox(ctx, b.x + tableTop.x, b.y + tableTop.y, tableTop.w, tableTop.h, 8, 2.5, '#D99B52', '#BA7C37', '#9A6124');
+}
+
+function drawFoodCourtUmbrella(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {
+  // Warm patio paving pad
+  drawIsoBox(ctx, b.x + 0.08, b.y + 0.08, 0.84, 0.84, 0, 2, '#EDE5D6', '#D5CBB7', '#BFB39C');
+
+  // Two café chairs on opposite sides + central table
+  drawIsoBox(ctx, b.x + 0.16, b.y + 0.4, 0.18, 0.2, 2, 4.5, '#38BDF8', '#0284C7', '#0369A1');
+  drawIsoBox(ctx, b.x + 0.66, b.y + 0.4, 0.18, 0.2, 2, 4.5, '#38BDF8', '#0284C7', '#0369A1');
+  drawIsoBox(ctx, b.x + 0.34, b.y + 0.34, 0.32, 0.32, 6, 3, '#FFFDF7', '#E5DDD0', '#CEC3AE');
+
+  // Umbrella pole + striped canopy
+  const pole = gridToWorld(b.x + 0.5, b.y + 0.5, 9);
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(pole.x - 1.2, pole.y - 16, 2.4, 16);
+
+  const top = { x: pole.x, y: pole.y - 16 };
+  ctx.fillStyle = '#E54D3C';
+  ctx.beginPath();
+  ctx.ellipse(top.x, top.y, 16, 7.5, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#FFFDF7';
+  ctx.beginPath();
+  ctx.moveTo(top.x, top.y - 7);
+  ctx.lineTo(top.x - 6, top.y + 2);
+  ctx.lineTo(top.x + 6, top.y + 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#FACC15';
+  ctx.beginPath();
+  ctx.arc(top.x, top.y - 7.5, 1.8, 0, Math.PI * 2);
+  ctx.fill();
 }
 
 function drawHedgeFence(ctx: CanvasRenderingContext2D, b: BuildingInstance): void {

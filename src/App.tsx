@@ -17,8 +17,9 @@ import { PauseModal } from './components/PauseModal';
 import { ProgressionPanel } from './components/ProgressionPanel';
 import { ReviewsPanel } from './components/ReviewsPanel';
 import { StaffAndUpgradesPanel } from './components/StaffAndUpgradesPanel';
-import { TitleScreen } from './components/TitleScreen';
+import { CloudUserInfo, TitleScreen } from './components/TitleScreen';
 import { TopHud } from './components/TopHud';
+import { isSupabaseConfigured, supabase } from './lib/supabase';
 import { sound } from './game/audio';
 import {
   ALL_RIDE_KINDS,
@@ -40,7 +41,15 @@ import {
 import { tileKey } from './game/pathfinding';
 import { renderPark } from './game/renderer';
 import { ParkSimulation } from './game/simulation';
-import { deleteSlotData, listSaveSlots } from './game/storage';
+import {
+  deleteSlotData,
+  flushCloudSaves,
+  listSaveSlots,
+  setCloudUserId,
+  signInWithGoogle,
+  signOutCloud,
+  syncAllSlotsWithCloud,
+} from './game/storage';
 import {
   BuildableKind,
   BuildingRotation,
@@ -130,6 +139,9 @@ export default function App() {
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
   const [eventExpanded, setEventExpanded] = useState(false);
   const [saveSlots, setSaveSlots] = useState<SaveSlotSummary[]>(() => listSaveSlots());
+  const [cloudUser, setCloudUser] = useState<CloudUserInfo | null>(null);
+  const [cloudSyncing, setCloudSyncing] = useState(false);
+  const [cloudError, setCloudError] = useState<string | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(() => simRef.current!.getHudSnapshot());
 
   const saveToastTimerRef = useRef<number | null>(null);
@@ -142,6 +154,63 @@ export default function App() {
 
   const refreshSlots = useCallback(() => {
     setSaveSlots(listSaveSlots());
+  }, []);
+
+  useEffect(() => {
+    if (!supabase) return;
+    let active = true;
+
+    const applySessionUser = async (user: { id: string; email?: string; user_metadata?: Record<string, unknown> } | null) => {
+      if (!active) return;
+      if (!user) {
+        setCloudUserId(null);
+        setCloudUser(null);
+        setCloudSyncing(false);
+        return;
+      }
+      const metaName =
+        typeof user.user_metadata?.full_name === 'string'
+          ? user.user_metadata.full_name
+          : typeof user.user_metadata?.name === 'string'
+            ? user.user_metadata.name
+            : undefined;
+      setCloudUser({ id: user.id, email: user.email, name: metaName });
+      setCloudSyncing(true);
+      await syncAllSlotsWithCloud(user.id);
+      if (active) {
+        setCloudSyncing(false);
+        refreshSlots();
+      }
+    };
+
+    void supabase.auth.getSession().then(({ data }) => {
+      void applySessionUser(data.session?.user ?? null);
+    });
+
+    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+      void applySessionUser(session?.user ?? null);
+    });
+
+    return () => {
+      active = false;
+      sub.subscription.unsubscribe();
+    };
+  }, [refreshSlots]);
+
+  const handleSignInGoogle = useCallback(async () => {
+    setCloudError(null);
+    sound.playClick();
+    const res = await signInWithGoogle();
+    if (res.error) {
+      setCloudError(`Erro ao entrar: ${res.error}`);
+    }
+  }, []);
+
+  const handleSignOutCloud = useCallback(async () => {
+    sound.playClick();
+    await signOutCloud();
+    setCloudUser(null);
+    setCloudError(null);
   }, []);
 
   const flashSaveFeedback = useCallback((msg: string) => {
@@ -348,6 +417,7 @@ export default function App() {
 
   const handleManualSave = useCallback(() => {
     const ok = simRef.current!.saveToStorage();
+    void flushCloudSaves();
     refreshSlots();
     sound.playClick();
     flashSaveFeedback(ok ? `Espaço ${simRef.current!.activeSlot} salvo!` : 'Erro ao salvar');
@@ -504,6 +574,7 @@ export default function App() {
   const handleBackToTitle = useCallback(() => {
     const sim = simRef.current!;
     sim.saveToStorage();
+    void flushCloudSaves();
     refreshSlots();
     sim.setupDemoPark();
     cameraRef.current.rotation = 0;
@@ -1295,6 +1366,12 @@ export default function App() {
       {screen === 'TITLE_MENU' && (
         <TitleScreen
           slots={saveSlots}
+          cloudEnabled={isSupabaseConfigured}
+          cloudUser={cloudUser}
+          cloudSyncing={cloudSyncing}
+          cloudError={cloudError}
+          onSignInGoogle={() => void handleSignInGoogle()}
+          onSignOutCloud={() => void handleSignOutCloud()}
           onContinueSlot={handleContinueSlot}
           onNewSlot={handleStartNewSlot}
           onDeleteSlot={handleDeleteSlot}
