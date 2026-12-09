@@ -1,5 +1,9 @@
 @import "tailwindcss";
 
+@custom-variant landscape-short (@media (orientation: landscape) and (max-height: 540px));
+@custom-variant touch-device (@media (hover: none) and (pointer: coarse));
+@custom-variant desktop-device (@media (hover: hover) and (pointer: fine));
+
 @layer base {
   :root {
     --font-display: 'Fredoka', ui-rounded, system-ui, sans-serif;
