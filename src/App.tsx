@@ -158,6 +158,7 @@ export default function App() {
 
   useEffect(() => {
     if (!supabase) return;
+    const sb = supabase;
     let active = true;
 
     const searchParams = new URLSearchParams(window.location.search);
@@ -202,14 +203,39 @@ export default function App() {
       }
     };
 
-    void supabase.auth.getSession().then(({ data, error }) => {
+    void sb.auth.getSession().then(async ({ data, error }) => {
       if (error && active) {
         setCloudError(`Erro de sessão: ${error.message}`);
       }
-      void applySessionUser(data.session?.user ?? null);
+      if (data.session?.user) {
+        void applySessionUser(data.session.user);
+        return;
+      }
+      // Explicit fallback in case OAuth callback tokens/code weren't auto-consumed before getSession()
+      const accessToken = hashParams.get('access_token');
+      const refreshToken = hashParams.get('refresh_token');
+      const authCode = searchParams.get('code');
+      if (accessToken && refreshToken) {
+        const { data: setData, error: setErr } = await sb.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken,
+        });
+        if (setErr && active) {
+          setCloudError(`Erro ao restaurar login: ${setErr.message}`);
+        }
+        void applySessionUser(setData.session?.user ?? null);
+      } else if (authCode) {
+        const { data: exData, error: exErr } = await sb.auth.exchangeCodeForSession(authCode);
+        if (exErr && active) {
+          setCloudError(`Erro ao validar login: ${exErr.message}`);
+        }
+        void applySessionUser(exData.session?.user ?? null);
+      } else {
+        void applySessionUser(null);
+      }
     });
 
-    const { data: sub } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: sub } = sb.auth.onAuthStateChange((_event, session) => {
       void applySessionUser(session?.user ?? null);
     });
 
@@ -439,12 +465,28 @@ export default function App() {
 
   const handleManualSave = useCallback(() => {
     const ok = simRef.current!.saveToStorage();
-    void flushCloudSaves();
     refreshSlots();
     sound.playClick();
-    flashSaveFeedback(ok ? `Espaço ${simRef.current!.activeSlot} salvo!` : 'Erro ao salvar');
     syncHud();
-  }, [flashSaveFeedback, refreshSlots, syncHud]);
+    if (!ok) {
+      flashSaveFeedback('Erro ao salvar');
+      return;
+    }
+    if (cloudUser) {
+      flashSaveFeedback('Salvando na nuvem...');
+      void flushCloudSaves().then((res) => {
+        if (res.error) {
+          setCloudError(`Erro ao salvar na nuvem: ${res.error}`);
+          flashSaveFeedback('Salvo local (erro na nuvem)');
+        } else {
+          setCloudError(null);
+          flashSaveFeedback(`Espaço ${simRef.current!.activeSlot} salvo na nuvem!`);
+        }
+      });
+    } else {
+      flashSaveFeedback(`Espaço ${simRef.current!.activeSlot} salvo localmente`);
+    }
+  }, [cloudUser, flashSaveFeedback, refreshSlots, syncHud]);
 
   const handleToggleMute = useCallback(() => {
     const nowMuted = sound.toggleMute();

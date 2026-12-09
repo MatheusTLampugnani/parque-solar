@@ -35,10 +35,14 @@ export async function signOutCloud(): Promise<void> {
   await supabase.auth.signOut().catch(() => {});
 }
 
-async function upsertCloudSlot(userId: string, slot: number, data: SaveDataV3): Promise<void> {
-  if (!supabase) return;
+async function upsertCloudSlot(
+  userId: string,
+  slot: number,
+  data: SaveDataV3
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: 'Supabase não configurado' };
   try {
-    await supabase.from(CLOUD_TABLE).upsert(
+    const { error } = await supabase.from(CLOUD_TABLE).upsert(
       {
         user_id: userId,
         slot,
@@ -47,8 +51,12 @@ async function upsertCloudSlot(userId: string, slot: number, data: SaveDataV3): 
       },
       { onConflict: 'user_id,slot' }
     );
-  } catch {
-    // Ignore transient network errors; localStorage remains intact
+    if (error) {
+      return { ok: false, error: error.message };
+    }
+    return { ok: true };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : 'Erro de rede na nuvem' };
   }
 }
 
@@ -72,16 +80,32 @@ function scheduleCloudSave(slot: number, data: SaveDataV3): void {
   cloudTimers.set(slot, timerId);
 }
 
-export async function flushCloudSaves(): Promise<void> {
+export async function flushCloudSaves(): Promise<{
+  ok: boolean;
+  syncedCount: number;
+  error?: string;
+}> {
   const userId = activeCloudUserId;
-  if (!supabase || !userId) return;
+  if (!supabase || !userId) {
+    return { ok: false, syncedCount: 0 };
+  }
   for (const t of cloudTimers.values()) {
     window.clearTimeout(t);
   }
   cloudTimers.clear();
   const entries = Array.from(pendingCloudSaves.entries());
   pendingCloudSaves.clear();
-  await Promise.all(entries.map(([slot, data]) => upsertCloudSlot(userId, slot, data)));
+  if (entries.length === 0) {
+    return { ok: true, syncedCount: 0 };
+  }
+  const results = await Promise.all(
+    entries.map(([slot, data]) => upsertCloudSlot(userId, slot, data))
+  );
+  const firstErr = results.find((r) => !r.ok)?.error;
+  if (firstErr) {
+    return { ok: false, syncedCount: 0, error: firstErr };
+  }
+  return { ok: true, syncedCount: entries.length };
 }
 
 function writeSlotLocalOnly(slot: number, data: SaveDataV3): boolean {
@@ -143,7 +167,10 @@ export async function syncAllSlotsWithCloud(userId: string): Promise<{ error?: s
       if (cloudData && (!localData || (cloudData.savedAt ?? 0) > (localData.savedAt ?? 0))) {
         writeSlotLocalOnly(slot, cloudData);
       } else if (localData && (!cloudData || (localData.savedAt ?? 0) > (cloudData.savedAt ?? 0))) {
-        await upsertCloudSlot(userId, slot, localData);
+        const upRes = await upsertCloudSlot(userId, slot, localData);
+        if (!upRes.ok && upRes.error) {
+          return { error: upRes.error };
+        }
       }
     }
     return {};
