@@ -2000,7 +2000,7 @@ export default function App() {
             Math.min(42, camera3dRef.current.distance * scale)
           );
         }
-        orbitCamera3D(camera3dRef.current, -deltaAngle, dy * 0.005);
+        orbitCamera3D(camera3dRef.current, deltaAngle, dy * 0.005);
         pinchRef.current = { dist, centerX, centerY, angle, accumAngle: 0 };
         hoverTileRef.current = null;
         return;
@@ -2040,7 +2040,7 @@ export default function App() {
     }
 
     if (p.mode === 'orbit' && view3DRef.current) {
-      orbitCamera3D(camera3dRef.current, -dx * 0.007, dy * 0.006);
+      orbitCamera3D(camera3dRef.current, dx * 0.007, dy * 0.006);
     } else if (p.mode === 'pan') {
       if (view3DRef.current) {
         panCamera3D(camera3dRef.current, dx, dy);
