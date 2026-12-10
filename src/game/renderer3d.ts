@@ -93,21 +93,133 @@ const SHARED_CONE = new THREE.ConeGeometry(0.5, 1, 14);
 const SHARED_SPHERE = new THREE.SphereGeometry(0.5, 12, 10);
 const SHARED_TORUS = new THREE.TorusGeometry(0.5, 0.075, 10, 26);
 
+const matCache = new Map<string, THREE.MeshStandardMaterial>();
 function makeMat(color: number, roughness = 0.62, metalness = 0.06): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({ color, roughness, metalness });
+  const key = `${color}:${roughness}:${metalness}`;
+  let m = matCache.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    matCache.set(key, m);
+  }
+  return m;
 }
 
+const emissiveMatCache = new Map<string, THREE.MeshStandardMaterial>();
 function makeEmissiveMat(
   color: number,
   emissive: number,
   emissiveIntensity = 0.75
 ): THREE.MeshStandardMaterial {
-  return new THREE.MeshStandardMaterial({
-    color,
-    emissive,
-    emissiveIntensity,
-    roughness: 0.35,
-  });
+  const key = `${color}:${emissive}:${emissiveIntensity}`;
+  let m = emissiveMatCache.get(key);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({
+      color,
+      emissive,
+      emissiveIntensity,
+      roughness: 0.35,
+    });
+    emissiveMatCache.set(key, m);
+  }
+  return m;
+}
+
+let grassPlotMat: THREE.MeshStandardMaterial | null = null;
+function getGrassPlotMaterial(): THREE.MeshStandardMaterial {
+  if (grassPlotMat) return grassPlotMat;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext('2d')!;
+  const colors = ['#78C257', '#6EB84E'];
+  for (let y = 0; y < 2; y++) {
+    for (let x = 0; x < 2; x++) {
+      g.fillStyle = colors[(x + y) % 2];
+      g.fillRect(x * 64, y * 64, 64, 64);
+    }
+  }
+  // Subtle organic grass speckles
+  for (let i = 0; i < 90; i++) {
+    g.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(30,80,20,0.08)';
+    const rx = (i * 37) % 124;
+    const ry = (i * 53) % 124;
+    g.fillRect(rx, ry, 3, 2);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(3, 3);
+  grassPlotMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, metalness: 0.02 });
+  return grassPlotMat;
+}
+
+const pathMatCache = new Map<string, THREE.MeshStandardMaterial>();
+function getPathMaterial(style: 'stone' | 'brick' | 'wood'): THREE.MeshStandardMaterial {
+  const cached = pathMatCache.get(style);
+  if (cached) return cached;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext('2d')!;
+  if (style === 'stone') {
+    g.fillStyle = '#DED5C0';
+    g.fillRect(0, 0, 64, 64);
+    g.strokeStyle = 'rgba(130, 118, 95, 0.35)';
+    g.lineWidth = 2;
+    g.strokeRect(2, 2, 28, 28);
+    g.strokeRect(34, 2, 28, 28);
+    g.strokeRect(2, 34, 28, 28);
+    g.strokeRect(34, 34, 28, 28);
+  } else if (style === 'brick') {
+    g.fillStyle = '#C97B63';
+    g.fillRect(0, 0, 64, 64);
+    g.strokeStyle = 'rgba(92, 41, 24, 0.32)';
+    g.lineWidth = 2;
+    for (let row = 0; row < 4; row++) {
+      const y = row * 16;
+      const off = (row % 2) * 16;
+      g.strokeRect(off, y, 32, 16);
+      g.strokeRect((off + 32) % 64, y, 32, 16);
+    }
+  } else {
+    g.fillStyle = '#B88753';
+    g.fillRect(0, 0, 64, 64);
+    g.strokeStyle = 'rgba(72, 44, 18, 0.35)';
+    g.lineWidth = 2;
+    for (let i = 0; i < 4; i++) {
+      g.strokeRect(1, i * 16 + 1, 62, 14);
+    }
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, metalness: 0.04 });
+  pathMatCache.set(style, mat);
+  return mat;
+}
+
+let waterLakeMat: THREE.MeshStandardMaterial | null = null;
+function getWaterLakeMaterial(): THREE.MeshStandardMaterial {
+  if (waterLakeMat) return waterLakeMat;
+  const c = document.createElement('canvas');
+  c.width = 128;
+  c.height = 128;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#38BDF8';
+  g.fillRect(0, 0, 128, 128);
+  g.fillStyle = 'rgba(255, 255, 255, 0.16)';
+  for (let i = 0; i < 18; i++) {
+    const rx = (i * 41) % 108;
+    const ry = (i * 29) % 116;
+    g.fillRect(rx, ry, 18, 3);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(4, 4);
+  waterLakeMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.16, metalness: 0.18 });
+  return waterLakeMat;
 }
 
 function addPart(
@@ -444,12 +556,37 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
       // Station platform
       addPart(content, SHARED_BOX, stationMat, 0, 0.22, h * 0.32, w * 0.72, 0.26, 0.56);
       addPart(content, SHARED_BOX, trackMat, 0, 0.38, h * 0.32, w * 0.76, 0.1, 0.62);
-      // Supports + Loop / Hill
+      // Supports + Curved Tube Track + Loop
       for (const sx of [-0.95, 0, 0.95]) {
         addPart(content, SHARED_CYL, supportMat, sx, 0.72, 0, 0.1, 1.35, 0.1);
       }
-      addPart(content, SHARED_TORUS, trackMat, 0, 1.3, 0, isLoop ? 1.05 : 1.15, isLoop ? 1.25 : 0.88, 1.05);
-      addPart(content, SHARED_BOX, trackMat, 0, 0.26, 0, w * 0.88, 0.12, 0.32);
+      const curvePts = isLoop
+        ? [
+            new THREE.Vector3(-1.1, 0.42, 0.5),
+            new THREE.Vector3(-0.4, 0.45, 0),
+            new THREE.Vector3(0.45, 1.65, -0.25),
+            new THREE.Vector3(0, 2.35, 0),
+            new THREE.Vector3(-0.45, 1.65, 0.25),
+            new THREE.Vector3(0.4, 0.45, 0),
+            new THREE.Vector3(1.1, 0.42, 0.5),
+          ]
+        : [
+            new THREE.Vector3(-1.15, 0.42, 0.55),
+            new THREE.Vector3(-0.6, 1.45, -0.25),
+            new THREE.Vector3(0, 0.75, -0.45),
+            new THREE.Vector3(0.65, 1.65, 0),
+            new THREE.Vector3(1.15, 0.42, 0.55),
+          ];
+      const trackGeo = new THREE.TubeGeometry(
+        new THREE.CatmullRomCurve3(curvePts, true),
+        36,
+        0.075,
+        8,
+        true
+      );
+      const trackMesh = new THREE.Mesh(trackGeo, trackMat);
+      trackMesh.castShadow = true;
+      content.add(trackMesh);
       // 3-car coaster train
       const spin = new THREE.Group();
       spin.name = 'spin';
@@ -816,7 +953,11 @@ export class ParkScene3D {
   private sunLight: THREE.DirectionalLight;
   private hemiLight: THREE.HemisphereLight;
   private raycaster = new THREE.Raycaster();
+  private ndcVec = new THREE.Vector2();
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  private lastW = 0;
+  private lastH = 0;
+  private lastDpr = 1;
 
   private terrainGroup = new THREE.Group();
   private backdropGroup = new THREE.Group();
@@ -838,6 +979,9 @@ export class ParkScene3D {
   private badgeSpriteMats = new Map<string, THREE.SpriteMaterial>();
   private nightLights: THREE.PointLight[] = [];
   private rainLines: THREE.LineSegments | null = null;
+  private starPoints: THREE.Points | null = null;
+  private cloudsGroup = new THREE.Group();
+  private readonly tmpMatrix = new THREE.Matrix4();
 
   private lastPlotSig = '';
   private lastPathSig = '';
@@ -861,10 +1005,12 @@ export class ParkScene3D {
     this.hemiLight = new THREE.HemisphereLight(0xfffaf0, 0x5c7c48, 0.95);
     this.scene.add(this.hemiLight);
 
+    const isMobile = typeof window !== 'undefined' && window.innerWidth < 900;
+    const shadowRes = isMobile ? 1024 : 2048;
     this.sunLight = new THREE.DirectionalLight(0xfff5e0, 1.5);
     this.sunLight.position.set(22, 32, 18);
     this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(2048, 2048);
+    this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
     this.sunLight.shadow.camera.near = 4;
     this.sunLight.shadow.camera.far = 90;
     this.sunLight.shadow.camera.left = -26;
@@ -886,6 +1032,7 @@ export class ParkScene3D {
     this.initEnvironmentBackdrop();
     this.initNightLights();
     this.initRain();
+    this.initSkyDecor();
 
     this.selectionRing = new THREE.Mesh(
       new THREE.RingGeometry(0.45, 0.56, 28),
@@ -916,7 +1063,7 @@ export class ParkScene3D {
     const valleyMat = makeMat(0x5da245, 0.95);
     const hillMatA = makeMat(0x4f913a, 0.95);
     const hillMatB = makeMat(0x448031, 0.95);
-    const waterMat = makeMat(0x38bdf8, 0.18, 0.15);
+    const waterMat = getWaterLakeMaterial();
     addPart(this.backdropGroup, SHARED_BOX, valleyMat, 9, -0.62, 9, 140, 0.1, 140, false);
 
     // Scenic lake along the eastern/southern valley edge
@@ -1040,6 +1187,10 @@ export class ParkScene3D {
 
   public resize(width: number, height: number): void {
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    if (width === this.lastW && height === this.lastH && dpr === this.lastDpr) return;
+    this.lastW = width;
+    this.lastH = height;
+    this.lastDpr = dpr;
     this.renderer.setPixelRatio(dpr);
     this.renderer.setSize(width, height, false);
     this.camera.aspect = Math.max(0.1, width / Math.max(1, height));
@@ -1057,36 +1208,83 @@ export class ParkScene3D {
     this.camera.lookAt(cam.targetX, 0.35, cam.targetZ);
   }
 
-  private updateAtmosphere(sim: ParkSimulation): boolean {
+  private initSkyDecor(): void {
+    // Twinkling starfield for night time
+    const starCount = 160;
+    const pos = new Float32Array(starCount * 3);
+    for (let i = 0; i < starCount; i++) {
+      const angle = Math.random() * Math.PI * 2;
+      const dist = 36 + Math.random() * 28;
+      pos[i * 3 + 0] = 9 + Math.cos(angle) * dist;
+      pos[i * 3 + 1] = 10 + Math.random() * 18;
+      pos[i * 3 + 2] = 9 + Math.sin(angle) * dist;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    const mat = new THREE.PointsMaterial({ color: 0xfffbeb, size: 0.35, transparent: true, opacity: 0 });
+    this.starPoints = new THREE.Points(geo, mat);
+    this.fxGroup.add(this.starPoints);
+
+    // Soft low-poly clouds drifting overhead
+    const cloudMat = makeMat(0xffffff, 0.95, 0);
+    for (let i = 0; i < 6; i++) {
+      const c = new THREE.Group();
+      addPart(c, SHARED_SPHERE, cloudMat, 0, 0, 0, 2.8, 1.1, 1.8, false);
+      addPart(c, SHARED_SPHERE, cloudMat, -1.2, -0.15, 0.2, 2.0, 0.85, 1.4, false);
+      addPart(c, SHARED_SPHERE, cloudMat, 1.2, -0.1, -0.2, 2.1, 0.9, 1.4, false);
+      c.position.set(-14 + i * 9, 14 + (i % 3) * 1.8, -12 + ((i * 7) % 24));
+      this.cloudsGroup.add(c);
+    }
+    this.fxGroup.add(this.cloudsGroup);
+  }
+
+  private updateAtmosphere(sim: ParkSimulation, timeSec = 0): boolean {
     const frac = sim.getDayFraction();
     const isRain = sim.weather === 'rainy';
-    let skyColor = 0x8fd3f4;
-    let sunIntensity = 1.5;
-    let hemiIntensity = 0.95;
-    let isNight = false;
+    const dayColor = new THREE.Color(isRain ? 0x7b96ad : 0x8fd3f4);
+    const sunsetColor = new THREE.Color(0xe89c78);
+    const nightColor = new THREE.Color(0x1b2544);
+    const sky = dayColor.clone();
 
-    if (frac >= 0.78) {
-      skyColor = 0x1e2948;
+    let sunIntensity = isRain ? 0.92 : 1.5;
+    let hemiIntensity = isRain ? 0.8 : 0.95;
+    let nightFactor = 0;
+
+    if (frac >= 0.8) {
+      sky.copy(nightColor);
       sunIntensity = 0.55;
       hemiIntensity = 0.5;
-      isNight = true;
-    } else if (frac >= 0.62) {
-      skyColor = 0xe89c78;
-      sunIntensity = 1.15;
-      hemiIntensity = 0.78;
-    } else if (isRain) {
-      skyColor = 0x7b96ad;
-      sunIntensity = 0.92;
-      hemiIntensity = 0.8;
+      nightFactor = 1;
+    } else if (frac >= 0.7) {
+      const t = (frac - 0.7) / 0.1;
+      sky.copy(sunsetColor).lerp(nightColor, t);
+      sunIntensity = 1.15 - t * 0.6;
+      hemiIntensity = 0.78 - t * 0.28;
+      nightFactor = t;
+    } else if (frac >= 0.58) {
+      const t = (frac - 0.58) / 0.12;
+      sky.lerp(sunsetColor, t);
+      sunIntensity = (isRain ? 0.92 : 1.5) - t * 0.35;
+      hemiIntensity = 0.95 - t * 0.17;
     }
 
-    (this.scene.background as THREE.Color).setHex(skyColor);
+    (this.scene.background as THREE.Color).copy(sky);
     if (this.scene.fog instanceof THREE.Fog) {
-      this.scene.fog.color.setHex(skyColor);
+      this.scene.fog.color.copy(sky);
     }
     this.sunLight.intensity = sunIntensity;
     this.hemiLight.intensity = hemiIntensity;
-    return isNight;
+
+    if (this.starPoints) {
+      (this.starPoints.material as THREE.PointsMaterial).opacity = nightFactor * 0.9;
+      this.starPoints.visible = nightFactor > 0.05;
+    }
+    for (let i = 0; i < this.cloudsGroup.children.length; i++) {
+      const c = this.cloudsGroup.children[i];
+      c.position.x = ((-20 + i * 9 + timeSec * 0.35) % 54) - 18;
+      c.visible = nightFactor < 0.75;
+    }
+    return nightFactor >= 0.65;
   }
 
   private createPlotLabelSprite(text: string, bgColor: string): THREE.Sprite {
@@ -1197,8 +1395,7 @@ export class ParkScene3D {
       this.terrainGroup.remove(this.terrainGroup.children[0]);
     }
 
-    const unlockedA = makeMat(0x78c257, 0.9);
-    const unlockedB = makeMat(0x6eb84e, 0.9);
+    const unlockedMat = getGrassPlotMaterial();
     const lockedMat = makeMat(0x4f7841, 0.95);
     const skirtMat = makeMat(0x8b6a49, 0.95);
     const borderMat = makeMat(0xf59e0b, 0.55);
@@ -1222,23 +1419,19 @@ export class ParkScene3D {
       );
 
       if (unlocked) {
-        for (let ty = p.y; ty < p.y + p.height; ty++) {
-          for (let tx = p.x; tx < p.x + p.width; tx++) {
-            const tile = addPart(
-              this.terrainGroup,
-              SHARED_BOX,
-              (tx + ty) % 2 === 0 ? unlockedA : unlockedB,
-              tx + 0.5,
-              -0.01,
-              ty + 0.5,
-              0.99,
-              0.04,
-              0.99,
-              false
-            );
-            tile.receiveShadow = true;
-          }
-        }
+        const plotTop = addPart(
+          this.terrainGroup,
+          SHARED_BOX,
+          unlockedMat,
+          plotCenterX,
+          -0.01,
+          plotCenterZ,
+          p.width,
+          0.04,
+          p.height,
+          false
+        );
+        plotTop.receiveShadow = true;
       } else {
         addPart(
           this.terrainGroup,
@@ -1287,12 +1480,15 @@ export class ParkScene3D {
       this.pathGroup.remove(this.pathGroup.children[0]);
     }
 
-    const stoneMat = makeMat(0xd9d1bc, 0.85);
-    const brickMat = makeMat(0xc97b63, 0.85);
-    const woodMat = makeMat(0xb68652, 0.85);
     const bridgeDeckMat = makeMat(0xc7925b, 0.78);
     const bridgePillarMat = makeMat(0x78350f, 0.85);
     const bridgeRailMat = makeMat(0xd97706, 0.7);
+
+    const grouped: Record<'stone' | 'brick' | 'wood', Array<[number, number]>> = {
+      stone: [],
+      brick: [],
+      wood: [],
+    };
 
     sim.paths.forEach((k) => {
       const [x, y] = k.split(',').map(Number);
@@ -1317,9 +1513,23 @@ export class ParkScene3D {
           addPart(this.pathGroup, SHARED_BOX, bridgeRailMat, x + 0.94, 0.7, y + 0.5, 0.06, 0.22, 0.96);
         }
       } else {
-        const mat = st === 'brick' ? brickMat : st === 'wood' ? woodMat : stoneMat;
-        addPart(this.pathGroup, SHARED_BOX, mat, x + 0.5, 0.02, y + 0.5, 0.96, 0.05, 0.96, false);
+        grouped[st].push([x, y]);
       }
+    });
+
+    (['stone', 'brick', 'wood'] as const).forEach((style) => {
+      const coords = grouped[style];
+      if (coords.length === 0) return;
+      const inst = new THREE.InstancedMesh(SHARED_BOX, getPathMaterial(style), coords.length);
+      inst.receiveShadow = true;
+      for (let i = 0; i < coords.length; i++) {
+        const [tx, ty] = coords[i];
+        this.tmpMatrix.makeScale(0.96, 0.05, 0.96);
+        this.tmpMatrix.setPosition(tx + 0.5, 0.02, ty + 0.5);
+        inst.setMatrixAt(i, this.tmpMatrix);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      this.pathGroup.add(inst);
     });
   }
 
@@ -1502,7 +1712,7 @@ export class ParkScene3D {
     }
   }
 
-  private syncActorsAndLitter(sim: ParkSimulation): void {
+  private syncActorsAndLitter(sim: ParkSimulation, timeSec: number): void {
     const activeIds = new Set<string>();
     const isRain = sim.weather === 'rainy';
 
@@ -1514,8 +1724,8 @@ export class ParkScene3D {
         grp = new THREE.Group();
         const roleColor =
           s.role === 'janitor' ? 0x2563eb : s.role === 'mechanic' ? 0xea580c : 0x16a34a;
-        addPart(grp, SHARED_BOX, makeMat(0x1e293b), -0.05, 0.08, 0, 0.07, 0.16, 0.07);
-        addPart(grp, SHARED_BOX, makeMat(0x1e293b), 0.05, 0.08, 0, 0.07, 0.16, 0.07);
+        addPart(grp, SHARED_BOX, makeMat(0x1e293b), -0.05, 0.08, 0, 0.07, 0.16, 0.07).name = 'legL';
+        addPart(grp, SHARED_BOX, makeMat(0x1e293b), 0.05, 0.08, 0, 0.07, 0.16, 0.07).name = 'legR';
         addPart(grp, SHARED_CYL, makeMat(roleColor), 0, 0.25, 0, 0.2, 0.24, 0.2);
         addPart(grp, SHARED_SPHERE, makeMat(0xfde68a), 0, 0.44, 0, 0.18, 0.18, 0.18);
         addPart(grp, SHARED_CYL, makeMat(roleColor), 0, 0.54, 0, 0.21, 0.08, 0.21);
@@ -1525,6 +1735,11 @@ export class ParkScene3D {
         this.actorsGroup.add(grp);
         this.actorMeshes.set(key, grp);
       }
+      const stride = s.state !== 'WORKING' ? Math.sin(timeSec * 10 + s.x + s.y) * 0.42 : 0;
+      const legL = grp.getObjectByName('legL');
+      const legR = grp.getObjectByName('legR');
+      if (legL) legL.rotation.x = stride;
+      if (legR) legR.rotation.x = -stride;
       const staffBridgeY =
         sim.pathStyles.get(`${Math.floor(s.x)},${Math.floor(s.y)}`) === 'bridge' ? 0.56 : 0;
       grp.position.set(s.x, staffBridgeY, s.y);
@@ -1541,8 +1756,8 @@ export class ParkScene3D {
         const pants = new THREE.Color(v.pantsColor).getHex();
         const skin = new THREE.Color(v.skinColor).getHex();
         const hair = new THREE.Color(v.hairColor).getHex();
-        addPart(grp, SHARED_BOX, makeMat(pants), -0.045, 0.08, 0, 0.065, 0.16, 0.065);
-        addPart(grp, SHARED_BOX, makeMat(pants), 0.045, 0.08, 0, 0.065, 0.16, 0.065);
+        addPart(grp, SHARED_BOX, makeMat(pants), -0.045, 0.08, 0, 0.065, 0.16, 0.065).name = 'legL';
+        addPart(grp, SHARED_BOX, makeMat(pants), 0.045, 0.08, 0, 0.065, 0.16, 0.065).name = 'legR';
         addPart(grp, SHARED_CYL, makeMat(shirt), 0, 0.24, 0, 0.18, 0.22, 0.18);
         addPart(grp, SHARED_SPHERE, makeMat(skin), 0, 0.42, 0, 0.16, 0.16, 0.16);
         addPart(grp, SHARED_SPHERE, makeMat(hair), 0, 0.48, -0.02, 0.15, 0.1, 0.15);
@@ -1589,6 +1804,11 @@ export class ParkScene3D {
           nObj.visible = false;
         }
       }
+      const visStride = v.state === 'WALKING' || v.state === 'LEAVING' ? Math.sin(timeSec * 9.5 + v.x * 2 + v.y) * 0.4 : 0;
+      const vLegL = grp.getObjectByName('legL');
+      const vLegR = grp.getObjectByName('legR');
+      if (vLegL) vLegL.rotation.x = visStride;
+      if (vLegR) vLegR.rotation.x = -visStride;
       const visBridgeY =
         sim.pathStyles.get(`${Math.floor(v.x)},${Math.floor(v.y)}`) === 'bridge' ? 0.56 : 0;
       grp.position.set(v.x, visBridgeY, v.y);
@@ -1887,12 +2107,12 @@ export class ParkScene3D {
 
   public render(sim: ParkSimulation, opts: Render3DOptions): void {
     this.applyCamera(opts.camera);
-    const isNight = this.updateAtmosphere(sim);
+    const isNight = this.updateAtmosphere(sim, opts.timeSec);
     this.syncTerrain(sim);
     this.syncPaths(sim);
     this.syncTrees(sim);
     this.syncBuildings(sim, isNight);
-    this.syncActorsAndLitter(sim);
+    this.syncActorsAndLitter(sim, opts.timeSec);
     this.syncNightLights(sim, isNight);
     this.syncRain(sim, opts.camera);
     this.syncParticles(sim);
@@ -1907,9 +2127,11 @@ export class ParkScene3D {
     clientY: number,
     rect: DOMRect
   ): GridPoint | null {
-    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
-    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
-    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    this.ndcVec.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(this.ndcVec, this.camera);
     const hit = new THREE.Vector3();
     if (!this.raycaster.ray.intersectPlane(this.groundPlane, hit)) {
       return null;
@@ -1923,9 +2145,11 @@ export class ParkScene3D {
     rect: DOMRect,
     sim: ParkSimulation
   ): Pick3DResult {
-    const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
-    const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
-    this.raycaster.setFromCamera(new THREE.Vector2(ndcX, ndcY), this.camera);
+    this.ndcVec.set(
+      ((clientX - rect.left) / rect.width) * 2 - 1,
+      -((clientY - rect.top) / rect.height) * 2 + 1
+    );
+    this.raycaster.setFromCamera(this.ndcVec, this.camera);
 
     const actorHits = this.raycaster.intersectObjects(this.actorsGroup.children, true);
     for (const h of actorHits) {
