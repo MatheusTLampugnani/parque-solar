@@ -921,9 +921,10 @@ export class ParkScene3D {
   private getBadgeSpriteMaterial(
     key: string,
     text: string,
-    bgColor: string
+    bgColor: string,
+    textColor = '#FFFDF7'
   ): THREE.SpriteMaterial {
-    const cacheKey = `${key}:${text}:${bgColor}`;
+    const cacheKey = `${key}:${text}:${bgColor}:${textColor}`;
     const cached = this.badgeSpriteMats.get(cacheKey);
     if (cached) return cached;
 
@@ -953,15 +954,20 @@ export class ParkScene3D {
     g.fill();
     g.stroke();
 
-    g.fillStyle = '#FFFDF7';
-    g.font = '700 24px "Plus Jakarta Sans", sans-serif';
+    g.fillStyle = textColor;
+    g.font = '800 28px "Plus Jakarta Sans", sans-serif';
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.fillText(text, c.width / 2, c.height / 2 + 1);
 
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
-    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: true });
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    });
     this.badgeSpriteMats.set(cacheKey, mat);
     return mat;
   }
@@ -1318,6 +1324,7 @@ export class ParkScene3D {
       let badgeKey = '';
       let badgeText = '';
       let badgeBg = '';
+      let badgeColor = '#FFFDF7';
       if (b.broken) {
         badgeKey = 'broken';
         badgeText = 'Quebrou!';
@@ -1333,18 +1340,26 @@ export class ParkScene3D {
       } else if (b.kind !== 'entrance' && b.level >= 2) {
         badgeKey = `lvl_${b.level}`;
         badgeText = b.level === 3 ? '★★★' : '★★';
-        badgeBg = 'rgba(43, 42, 39, 0.78)';
+        badgeBg = 'rgba(43, 42, 39, 0.85)';
+        badgeColor = '#FACC15';
       }
 
       if (badgeText) {
         if (!statusBadge) {
           statusBadge = new THREE.Sprite();
           statusBadge.name = 'statusBadge';
-          statusBadge.position.set(b.width * 0.5, 2.25, b.height * 0.5);
-          statusBadge.scale.set(1.65, 0.42, 1);
+          statusBadge.renderOrder = 10;
           grp.add(statusBadge);
         }
-        statusBadge.material = this.getBadgeSpriteMaterial(badgeKey, badgeText, badgeBg);
+        const badgeY = isShopKind(b.kind) ? 1.5 : 2.35;
+        statusBadge.position.set(b.width * 0.5, badgeY, b.height * 0.5);
+        statusBadge.scale.set(badgeColor === '#FACC15' ? 1.55 : 1.95, 0.45, 1);
+        statusBadge.material = this.getBadgeSpriteMaterial(
+          badgeKey,
+          badgeText,
+          badgeBg,
+          badgeColor
+        );
         statusBadge.visible = true;
       } else if (statusBadge) {
         statusBadge.visible = false;
