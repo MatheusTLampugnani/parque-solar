@@ -621,7 +621,7 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
 
         {activeTool === 'path' && (
           <div className="park-panel rounded-xl landscape-short:rounded-lg p-1 landscape-short:p-0.5 flex items-center gap-1 landscape-short:gap-0.5 shrink-0">
-            {(['stone', 'brick', 'wood'] as PathStyle[]).map((styleId) => {
+            {(['stone', 'brick', 'wood', 'bridge'] as PathStyle[]).map((styleId) => {
               const info = PATH_STYLES_CATALOG[styleId];
               const selected = pathStyle === styleId;
               return (
