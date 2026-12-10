@@ -14,6 +14,7 @@ import {
   GridPoint,
   PathStyle,
   ToolId,
+  Visitor,
 } from './types';
 
 export interface Camera3DState {
@@ -776,6 +777,7 @@ export class ParkScene3D {
   private buildingMeshes = new Map<string, { group: THREE.Group; sig: string }>();
   private actorMeshes = new Map<string, THREE.Group>();
   private litterMeshes = new Map<string, THREE.Mesh>();
+  private needSpriteMats = new Map<string, THREE.SpriteMaterial>();
 
   private lastPlotSig = '';
   private lastPathSig = '';
@@ -880,9 +882,105 @@ export class ParkScene3D {
     return isNight;
   }
 
+  private createPlotLabelSprite(text: string, bgColor: string): THREE.Sprite {
+    const c = document.createElement('canvas');
+    c.width = 320;
+    c.height = 80;
+    const g = c.getContext('2d')!;
+    g.fillStyle = bgColor;
+    g.strokeStyle = 'rgba(255, 253, 247, 0.9)';
+    g.lineWidth = 4;
+    const r = 24;
+    const x = 12;
+    const y = 12;
+    const w = c.width - 24;
+    const h = c.height - 24;
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.lineTo(x + w - r, y);
+    g.quadraticCurveTo(x + w, y, x + w, y + r);
+    g.lineTo(x + w, y + h - r);
+    g.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    g.lineTo(x + r, y + h);
+    g.quadraticCurveTo(x, y + h, x, y + h - r);
+    g.lineTo(x, y + r);
+    g.quadraticCurveTo(x, y, x + r, y);
+    g.closePath();
+    g.fill();
+    g.stroke();
+
+    g.fillStyle = '#FFFDF7';
+    g.font = '700 26px "Plus Jakarta Sans", sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, c.width / 2, c.height / 2 + 1);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false });
+    const sprite = new THREE.Sprite(mat);
+    sprite.scale.set(3.2, 0.8, 1);
+    return sprite;
+  }
+
+  private getNeedSpriteMaterial(need: Visitor['urgentNeed']): THREE.SpriteMaterial | null {
+    if (need === 'none' || need === 'happy') return null;
+    const cached = this.needSpriteMats.get(need);
+    if (cached) return cached;
+
+    const ringColor =
+      need === 'angry'
+        ? '#DC2626'
+        : need === 'hunger'
+          ? '#D97706'
+          : need === 'thirst'
+            ? '#0284C7'
+            : need === 'bladder'
+              ? '#0D9488'
+              : need === 'queue'
+                ? '#EA580C'
+                : '#7C3AED';
+
+    const icon =
+      need === 'hunger'
+        ? '🍔'
+        : need === 'thirst'
+          ? '💧'
+          : need === 'bladder'
+            ? '🚻'
+            : need === 'queue'
+              ? '⏳'
+              : need === 'angry'
+                ? '😠'
+                : '🎢';
+
+    const c = document.createElement('canvas');
+    c.width = 64;
+    c.height = 64;
+    const g = c.getContext('2d')!;
+    g.fillStyle = '#FFFDF7';
+    g.strokeStyle = ringColor;
+    g.lineWidth = 5;
+    g.beginPath();
+    g.arc(32, 32, 26, 0, Math.PI * 2);
+    g.fill();
+    g.stroke();
+    g.font = '30px "Segoe UI Emoji", "Apple Color Emoji", sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(icon, 32, 34);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: true });
+    this.needSpriteMats.set(need, mat);
+    return mat;
+  }
+
   private syncTerrain(sim: ParkSimulation): void {
     const plots = getVisiblePlots(sim.unlockedPlots);
-    const sig = plots
+    const selectedPlotId = sim.selection?.type === 'plot' ? sim.selection.id : '';
+    const sig = `${sim.parkLevel}:${selectedPlotId}:` + plots
       .map((p) => `${p.id}:${sim.unlockedPlots.has(p.id) ? 1 : 0}`)
       .join('|');
     if (sig === this.lastPlotSig) return;
@@ -951,6 +1049,24 @@ export class ParkScene3D {
         addPart(this.terrainGroup, SHARED_BOX, borderMat, plotCenterX, 0.02, p.y + p.height - 0.08, p.width - 0.2, 0.03, 0.08, false);
         addPart(this.terrainGroup, SHARED_BOX, borderMat, p.x + 0.08, 0.02, plotCenterZ, 0.08, 0.03, p.height - 0.2, false);
         addPart(this.terrainGroup, SHARED_BOX, borderMat, p.x + p.width - 0.08, 0.02, plotCenterZ, 0.08, 0.03, p.height - 0.2, false);
+
+        const isSelected = selectedPlotId === p.id;
+        const adjacent = sim.isPlotAdjacentToUnlocked(p.id);
+        if (adjacent || isSelected) {
+          const levelLocked = Boolean(p.minLevel && sim.parkLevel < p.minLevel);
+          const costStr = p.cost.toLocaleString('pt-BR');
+          const label = isSelected
+            ? `${p.name} · R$ ${costStr}`
+            : levelLocked
+              ? `Nv.${p.minLevel} · R$ ${costStr}`
+              : `R$ ${costStr}`;
+          const sprite = this.createPlotLabelSprite(
+            label,
+            isSelected ? 'rgba(217, 119, 6, 0.92)' : 'rgba(43, 42, 39, 0.72)'
+          );
+          sprite.position.set(plotCenterX, 0.65, plotCenterZ);
+          this.terrainGroup.add(sprite);
+        }
       }
     }
   }
@@ -1118,6 +1234,13 @@ export class ParkScene3D {
         umbrella.visible = false;
         grp.add(umbrella);
 
+        const needBubble = new THREE.Sprite();
+        needBubble.name = 'needBubble';
+        needBubble.position.set(0, 0.8, 0);
+        needBubble.scale.set(0.38, 0.38, 1);
+        needBubble.visible = false;
+        grp.add(needBubble);
+
         grp.traverse((o) => {
           o.userData.visitorId = v.id;
         });
@@ -1128,6 +1251,17 @@ export class ParkScene3D {
       if (bObj) bObj.visible = v.hasBalloon;
       const uObj = grp.getObjectByName('umbrella');
       if (uObj) uObj.visible = isRain && v.hasUmbrella;
+      const nObj = grp.getObjectByName('needBubble') as THREE.Sprite | undefined;
+      if (nObj) {
+        const mat = this.getNeedSpriteMaterial(v.urgentNeed);
+        if (mat) {
+          nObj.material = mat;
+          nObj.position.y = isRain && v.hasUmbrella ? 0.96 : 0.78;
+          nObj.visible = true;
+        } else {
+          nObj.visible = false;
+        }
+      }
       grp.position.set(v.x, 0, v.y);
     }
 
