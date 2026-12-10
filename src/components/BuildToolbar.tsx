@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Hammer, Lock, MousePointer2, Move, RotateCw, Trash2 } from 'lucide-react';
 import {
   ALL_RIDE_KINDS,
@@ -26,6 +26,7 @@ interface BuildToolbarProps {
   pathStyle: PathStyle;
   placementRotation: BuildingRotation;
   hiddenOnMobile?: boolean;
+  gamepadActive?: boolean;
   onSelectCategory: (cat: ToolbarCategory) => void;
   onSelectTool: (tool: ToolId) => void;
   onSelectPathStyle: (style: PathStyle) => void;
@@ -499,6 +500,7 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
   pathStyle,
   placementRotation,
   hiddenOnMobile = false,
+  gamepadActive = false,
   onSelectCategory,
   onSelectTool,
   onSelectPathStyle,
@@ -507,6 +509,12 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
 }) => {
   const [collapsed, setCollapsed] = useState(false);
   const [showFutureLocked, setShowFutureLocked] = useState(false);
+
+  useEffect(() => {
+    if (gamepadActive && collapsed) {
+      setCollapsed(false);
+    }
+  }, [activeTool, activeCategory, gamepadActive, collapsed]);
 
   const allCategoryItems = CATEGORY_LISTS[activeCategory];
   const visibleCategoryItems =
@@ -759,9 +767,17 @@ const ToolButton: React.FC<ToolButtonProps> = ({
   onClick,
 }) => {
   const isLocked = lockedLevel !== null;
+  const btnRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    if (active && btnRef.current) {
+      btnRef.current.scrollIntoView({ behavior: 'smooth', inline: 'nearest', block: 'nearest' });
+    }
+  }, [active]);
 
   return (
     <button
+      ref={btnRef}
       type="button"
       onClick={onClick}
       title={tooltip ?? `${label} (${hotkey})${cost ? ` — R$ ${cost}` : ''}`}

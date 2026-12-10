@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Award,
   Crosshair,
+  Gamepad2,
   Minus,
   Plus,
   RotateCcw,
@@ -26,11 +27,26 @@ import {
   ALL_SCENERY_KINDS,
   ALL_SERVICE_KINDS,
   BUILDING_CATALOG,
+  ENTRANCE_PRICE_MAX,
+  ENTRANCE_PRICE_MIN,
   getBuildingName,
   getBuildingVisualHeight,
   getPlotForTile,
+  isSceneryKind,
   STAFF_CATALOG,
 } from './game/catalog';
+import {
+  activateFocusedScopeButton,
+  cycleScopeTab,
+  detectGamepadFamily,
+  GamepadFamily,
+  GamepadManager,
+  getGamepadLabels,
+  GP_BTN,
+  navigateScopeButtons,
+  RumblePreset,
+  scrollScopeContainer,
+} from './game/gamepad';
 import {
   gridToWorld,
   isPointInIsoBox,
@@ -144,6 +160,43 @@ export default function App() {
   const [cloudSyncing, setCloudSyncing] = useState(false);
   const [cloudError, setCloudError] = useState<string | null>(null);
   const [hud, setHud] = useState<HudSnapshot>(() => simRef.current!.getHudSnapshot());
+  const [titleSelectedSlot, setTitleSelectedSlot] = useState<number>(
+    () => listSaveSlots().find((s) => s.exists)?.slot ?? 1
+  );
+  const [gamepadConnected, setGamepadConnected] = useState<boolean>(false);
+  const [gamepadActive, setGamepadActive] = useState<boolean>(false);
+  const [gamepadFamily, setGamepadFamily] = useState<GamepadFamily>('generic');
+
+  const gamepadManagerRef = useRef<GamepadManager>(new GamepadManager());
+  const gamepadActiveRef = useRef<boolean>(false);
+  const rightDrawerRef = useRef<RightDrawerKind>('none');
+  const titleSelectedSlotRef = useRef<number>(titleSelectedSlot);
+  const lastMousePosRef = useRef<{ x: number; y: number } | null>(null);
+  const lastLevelUpLevelRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    rightDrawerRef.current = rightDrawer;
+  }, [rightDrawer]);
+
+  useEffect(() => {
+    titleSelectedSlotRef.current = titleSelectedSlot;
+  }, [titleSelectedSlot]);
+
+  // Subtle celebratory rumble on level-up when playing with gamepad
+  useEffect(() => {
+    const lvl = hud.recentLevelUp?.level ?? null;
+    if (lvl !== null && lvl !== lastLevelUpLevelRef.current && gamepadActiveRef.current) {
+      gamepadManagerRef.current.rumble('levelup');
+    }
+    lastLevelUpLevelRef.current = lvl;
+  }, [hud.recentLevelUp]);
+
+  const deactivateGamepadMode = useCallback(() => {
+    if (gamepadActiveRef.current) {
+      gamepadActiveRef.current = false;
+      setGamepadActive(false);
+    }
+  }, []);
 
   const saveToastTimerRef = useRef<number | null>(null);
 
@@ -700,6 +753,90 @@ export default function App() {
     cam.zoom = Math.max(0.55, Math.min(2.1, cam.zoom + delta));
   }, []);
 
+  // Always-fresh action bridge for the 60fps Gamepad polling loop
+  const gamepadActionsRef = useRef<{
+    setTool: (tool: ToolId) => void;
+    handleSelectCategory: (cat: ToolbarCategory) => void;
+    handleSelectPathStyle: (style: PathStyle) => void;
+    handleRotatePlacementOrSelection: () => void;
+    rotateTerrain: (delta: 1 | -1) => void;
+    centerCamera: (resetRotation?: boolean) => void;
+    handleSetSpeed: (speed: GameSpeed) => void;
+    handleOpenEntrance: () => void;
+    handleToggleDrawer: (drawer: Exclude<RightDrawerKind, 'none'>) => void;
+    handleContinueSlot: (slot: number) => void;
+    handleStartNewSlot: (slot: number, mode: GameMode) => void;
+    setScreenMode: (next: GameScreen) => void;
+    cancelMoving: () => void;
+    handleDismissLevelUp: () => void;
+    handleChangePrice: (buildingId: string, newPrice: number) => void;
+    syncHud: () => void;
+    flashSaveFeedback: (msg: string) => void;
+    applyToolAt: (tile: GridPoint, isContinuousDrag: boolean) => RumblePreset | null;
+    selectAtScreenPos: (clientX: number, clientY: number) => boolean;
+    pickTileFromEvent: (clientX: number, clientY: number) => GridPoint | null;
+    getSlots: () => SaveSlotSummary[];
+  } | null>(null);
+
+  // Detect gamepad connect/disconnect and switch cleanly out of gamepad reticle on mouse/touch
+  useEffect(() => {
+    const syncConnection = (notify: boolean, connectedOverride?: boolean, idOverride?: string) => {
+      const gp = gamepadManagerRef.current.getPrimaryGamepad();
+      const isConn = connectedOverride ?? Boolean(gp);
+      const id = idOverride ?? gp?.id ?? '';
+      setGamepadConnected(isConn);
+      if (isConn) {
+        setGamepadFamily(detectGamepadFamily(id));
+        if (notify) {
+          flashSaveFeedback('Controle conectado!');
+          gamepadManagerRef.current.rumble('click');
+        }
+      } else {
+        if (gamepadActiveRef.current) {
+          gamepadActiveRef.current = false;
+          setGamepadActive(false);
+        }
+        if (notify) {
+          flashSaveFeedback('Controle desconectado');
+        }
+      }
+    };
+
+    syncConnection(false);
+
+    const onConnect = (e: GamepadEvent) => {
+      syncConnection(true, true, e.gamepad.id);
+    };
+    const onDisconnect = () => {
+      syncConnection(true, false, '');
+    };
+    const onPointerActivity = (e: PointerEvent) => {
+      if (!gamepadActiveRef.current) return;
+      if (e.pointerType === 'touch') {
+        deactivateGamepadMode();
+        return;
+      }
+      const prev = lastMousePosRef.current;
+      if (!prev) {
+        lastMousePosRef.current = { x: e.clientX, y: e.clientY };
+        return;
+      }
+      if (Math.hypot(e.clientX - prev.x, e.clientY - prev.y) > 16) {
+        lastMousePosRef.current = { x: e.clientX, y: e.clientY };
+        deactivateGamepadMode();
+      }
+    };
+
+    window.addEventListener('gamepadconnected', onConnect);
+    window.addEventListener('gamepaddisconnected', onDisconnect);
+    window.addEventListener('pointermove', onPointerActivity, { passive: true });
+    return () => {
+      window.removeEventListener('gamepadconnected', onConnect);
+      window.removeEventListener('gamepaddisconnected', onDisconnect);
+      window.removeEventListener('pointermove', onPointerActivity);
+    };
+  }, [deactivateGamepadMode, flashSaveFeedback]);
+
   // Main 60fps animation & simulation loop (decoupled from React renders)
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -747,6 +884,326 @@ export default function App() {
       const cam = cameraRef.current;
       const mode = screenRef.current;
 
+      // Poll Gamepad at 60fps (standard layout: Xbox, PlayStation, Switch Pro, Steam Deck)
+      const gp = gamepadManagerRef.current.poll(dt);
+      const actions = gamepadActionsRef.current;
+      if (gp.connected && gp.anyInput) {
+        if (!gamepadActiveRef.current) {
+          gamepadActiveRef.current = true;
+          setGamepadActive(true);
+          setGamepadConnected(true);
+          setGamepadFamily(gp.family);
+        }
+      }
+
+      if (gp.connected && actions) {
+        if (mode === 'TITLE_MENU') {
+          const slots = actions.getSlots();
+          const slotNumbers = slots.map((s) => s.slot);
+          if (gp.navUp || gp.navDown) {
+            const currIdx = Math.max(0, slotNumbers.indexOf(titleSelectedSlotRef.current));
+            const nextIdx =
+              (currIdx + (gp.navDown ? 1 : -1) + slotNumbers.length) % slotNumbers.length;
+            const nextSlot = slotNumbers[nextIdx];
+            titleSelectedSlotRef.current = nextSlot;
+            setTitleSelectedSlot(nextSlot);
+            sound.playClick();
+            gamepadManagerRef.current.rumble('click');
+          } else if (gp.justPressed(GP_BTN.A) || gp.justPressed(GP_BTN.START)) {
+            const sel = slots.find((s) => s.slot === titleSelectedSlotRef.current) ?? slots[0];
+            gamepadManagerRef.current.rumble('build');
+            if (sel?.exists) {
+              actions.handleContinueSlot(sel.slot);
+            } else {
+              actions.handleStartNewSlot(sel?.slot ?? 1, 'career');
+            }
+          } else if (gp.justPressed(GP_BTN.Y)) {
+            const sel = slots.find((s) => s.slot === titleSelectedSlotRef.current) ?? slots[0];
+            if (sel && !sel.exists) {
+              gamepadManagerRef.current.rumble('build');
+              actions.handleStartNewSlot(sel.slot, 'sandbox');
+            }
+          }
+        } else if (mode === 'PAUSED') {
+          if (gp.justPressed(GP_BTN.B) || gp.justPressed(GP_BTN.START)) {
+            sound.playClick();
+            gamepadManagerRef.current.rumble('click');
+            actions.setScreenMode('PLAYING');
+          } else if (gp.navUp || gp.navLeft) {
+            if (navigateScopeButtons('[data-gamepad-scope="pause"]', -1)) {
+              sound.playClick();
+              gamepadManagerRef.current.rumble('click');
+            }
+          } else if (gp.navDown || gp.navRight) {
+            if (navigateScopeButtons('[data-gamepad-scope="pause"]', 1)) {
+              sound.playClick();
+              gamepadManagerRef.current.rumble('click');
+            }
+          } else if (gp.justPressed(GP_BTN.A)) {
+            gamepadManagerRef.current.rumble('click');
+            if (!activateFocusedScopeButton('[data-gamepad-scope="pause"]')) {
+              sound.playClick();
+              actions.setScreenMode('PLAYING');
+            }
+          }
+          if (Math.abs(gp.ry) > 0) {
+            scrollScopeContainer('[data-gamepad-scope="pause"]', gp.ry * 480 * dt);
+          }
+        } else if (mode === 'PLAYING') {
+          if (gp.justPressed(GP_BTN.START)) {
+            sound.playClick();
+            gamepadManagerRef.current.rumble('click');
+            actions.setScreenMode('PAUSED');
+          } else {
+            // Left Stick smoothly pans camera in gameplay (even with a side panel open)
+            if (gp.lx !== 0 || gp.ly !== 0) {
+              const panSpeed = 460 / cam.zoom;
+              cam.x = Math.max(-1200, Math.min(1200, cam.x + gp.lx * panSpeed * dt));
+              cam.y = Math.max(-450, Math.min(950, cam.y + gp.ly * panSpeed * dt));
+            }
+
+            if (gp.justPressed(GP_BTN.L3)) {
+              actions.centerCamera(false);
+              sound.playClick();
+              gamepadManagerRef.current.rumble('click');
+            }
+
+            // Center reticle aims directly at the isometric tile under the viewport center
+            const rect = canvas.getBoundingClientRect();
+            const centerX = rect.left + rect.width / 2;
+            const centerY = rect.top + rect.height / 2;
+            if (gamepadActiveRef.current) {
+              hoverTileRef.current = actions.pickTileFromEvent(centerX, centerY);
+            }
+
+            // Select / View button toggles park entrance inspector
+            if (gp.justPressed(GP_BTN.SELECT)) {
+              const entrance = sim.getEntrance();
+              if (sim.selection?.type === 'building' && sim.selection.id === entrance.id) {
+                sim.selection = null;
+                sound.playClick();
+                actions.syncHud();
+              } else {
+                actions.handleOpenEntrance();
+              }
+              gamepadManagerRef.current.rumble('click');
+            }
+
+            // LT / RT cycle management drawers
+            if (gp.justPressed(GP_BTN.LT) || gp.justPressed(GP_BTN.RT)) {
+              const drawerOrder: Exclude<RightDrawerKind, 'none'>[] = [
+                'finance',
+                'missions',
+                'levels',
+                'staff',
+                'reviews',
+              ];
+              const curr = rightDrawerRef.current;
+              const delta = gp.justPressed(GP_BTN.RT) ? 1 : -1;
+              if (curr === 'none') {
+                actions.handleToggleDrawer(delta > 0 ? drawerOrder[0] : drawerOrder[drawerOrder.length - 1]);
+              } else {
+                const idx = drawerOrder.indexOf(curr);
+                const next = drawerOrder[(idx + delta + drawerOrder.length) % drawerOrder.length];
+                actions.handleToggleDrawer(next);
+              }
+              gamepadManagerRef.current.rumble('click');
+            }
+
+            const panelOpen = Boolean(sim.selection) || rightDrawerRef.current !== 'none';
+
+            if (panelOpen) {
+              // Right Stick scrolls the open panel
+              if (Math.abs(gp.ry) > 0) {
+                scrollScopeContainer('[data-gamepad-scope="panel"]', gp.ry * 520 * dt);
+              }
+
+              // D-Pad Up / Down navigates actionable buttons inside the open panel
+              if (gp.justRepeated(GP_BTN.UP)) {
+                if (navigateScopeButtons('[data-gamepad-scope="panel"]', -1)) {
+                  sound.playClick();
+                  gamepadManagerRef.current.rumble('click');
+                }
+              } else if (gp.justRepeated(GP_BTN.DOWN)) {
+                if (navigateScopeButtons('[data-gamepad-scope="panel"]', 1)) {
+                  sound.playClick();
+                  gamepadManagerRef.current.rumble('click');
+                }
+              }
+
+              // LB / RB adjust price on inspected building/entrance, or rotate terrain otherwise
+              if (gp.justRepeated(GP_BTN.LB) || gp.justRepeated(GP_BTN.RB)) {
+                const dir = gp.justRepeated(GP_BTN.RB) ? 1 : -1;
+                const selB =
+                  sim.selection?.type === 'building'
+                    ? sim.buildings.find((b) => b.id === sim.selection?.id) ?? null
+                    : null;
+                const canPrice =
+                  selB &&
+                  selB.kind !== 'trash_bin' &&
+                  (selB.kind === 'entrance' || !isSceneryKind(selB.kind));
+                if (selB && canPrice) {
+                  const def = selB.kind === 'entrance' ? null : BUILDING_CATALOG[selB.kind];
+                  const minP = def ? def.minPrice : ENTRANCE_PRICE_MIN;
+                  const maxP = def ? def.maxPrice : ENTRANCE_PRICE_MAX;
+                  const step = selB.kind === 'entrance' || selB.kind === 'roller_coaster' ? 2 : 1;
+                  const nextPrice = Math.max(minP, Math.min(maxP, selB.price + dir * step));
+                  if (nextPrice !== selB.price) {
+                    actions.handleChangePrice(selB.id, nextPrice);
+                    gamepadManagerRef.current.rumble('click');
+                  }
+                } else {
+                  actions.rotateTerrain(dir);
+                  gamepadManagerRef.current.rumble('click');
+                }
+              }
+
+              // X rotates selected building; Y cycles panel tabs (Finance/Progression/Staff)
+              if (gp.justPressed(GP_BTN.X) && sim.selection?.type === 'building') {
+                actions.handleRotatePlacementOrSelection();
+                gamepadManagerRef.current.rumble('click');
+              }
+              if (gp.justPressed(GP_BTN.Y)) {
+                if (cycleScopeTab('[data-gamepad-scope="panel"]')) {
+                  sound.playClick();
+                  gamepadManagerRef.current.rumble('click');
+                }
+              }
+
+              // A clicks focused panel button, or inspects whatever is under the center reticle
+              if (gp.justPressed(GP_BTN.A)) {
+                if (activateFocusedScopeButton('[data-gamepad-scope="panel"]')) {
+                  gamepadManagerRef.current.rumble('click');
+                } else if (actions.selectAtScreenPos(centerX, centerY)) {
+                  gamepadManagerRef.current.rumble('click');
+                }
+              }
+
+              // B closes open panel / inspector
+              if (gp.justPressed(GP_BTN.B)) {
+                sim.selection = null;
+                rightDrawerRef.current = 'none';
+                setRightDrawer('none');
+                sound.playClick();
+                gamepadManagerRef.current.rumble('click');
+                actions.syncHud();
+              }
+            } else {
+              // Free Park Controls (no side panel open)
+              if (Math.abs(gp.ry) > 0) {
+                cam.zoom = Math.max(0.55, Math.min(2.1, cam.zoom - gp.ry * 1.35 * dt));
+              }
+
+              if (gp.justPressed(GP_BTN.LB)) {
+                actions.rotateTerrain(-1);
+                gamepadManagerRef.current.rumble('click');
+              } else if (gp.justPressed(GP_BTN.RB)) {
+                actions.rotateTerrain(1);
+                gamepadManagerRef.current.rumble('click');
+              }
+
+              // D-Pad Left / Right cycles unlocked tools in active category
+              if (gp.justRepeated(GP_BTN.LEFT) || gp.justRepeated(GP_BTN.RIGHT)) {
+                const lists: Record<ToolbarCategory, BuildableKind[]> = {
+                  ride: ALL_RIDE_KINDS,
+                  service: ALL_SERVICE_KINDS,
+                  scenery: ALL_SCENERY_KINDS,
+                };
+                const unlockedCat =
+                  sim.gameMode === 'sandbox'
+                    ? lists[categoryRef.current]
+                    : lists[categoryRef.current].filter(
+                        (k) => BUILDING_CATALOG[k].unlockLevel <= sim.parkLevel
+                      );
+                const cycle: ToolId[] = ['select', 'path', ...unlockedCat, 'move', 'demolish'];
+                const currIdx = cycle.indexOf(toolRef.current);
+                const dir = gp.justRepeated(GP_BTN.RIGHT) ? 1 : -1;
+                const nextIdx =
+                  currIdx === -1
+                    ? dir > 0
+                      ? 0
+                      : cycle.length - 1
+                    : (currIdx + dir + cycle.length) % cycle.length;
+                actions.setTool(cycle[nextIdx]);
+                gamepadManagerRef.current.rumble('click');
+              }
+
+              // D-Pad Up / Down adjusts simulation speed
+              if (gp.justPressed(GP_BTN.UP) || gp.justPressed(GP_BTN.DOWN)) {
+                const speeds: GameSpeed[] = [0, 1, 2, 4];
+                const idx = Math.max(0, speeds.indexOf(sim.speed));
+                const nextIdx = Math.max(
+                  0,
+                  Math.min(speeds.length - 1, idx + (gp.justPressed(GP_BTN.UP) ? 1 : -1))
+                );
+                if (nextIdx !== idx) {
+                  actions.handleSetSpeed(speeds[nextIdx]);
+                  gamepadManagerRef.current.rumble('click');
+                }
+              }
+
+              // Y cycles build category (Atrações -> Serviços -> Paisagem)
+              if (gp.justPressed(GP_BTN.Y)) {
+                const order: ToolbarCategory[] = ['ride', 'service', 'scenery'];
+                const nextCat = order[(order.indexOf(categoryRef.current) + 1) % order.length];
+                actions.handleSelectCategory(nextCat);
+                gamepadManagerRef.current.rumble('click');
+              }
+
+              // X rotates construction or cycles path style when Path tool is active
+              if (gp.justPressed(GP_BTN.X)) {
+                if (toolRef.current === 'path') {
+                  const styles: PathStyle[] = ['stone', 'brick', 'wood'];
+                  const nextStyle = styles[(styles.indexOf(pathStyleRef.current) + 1) % styles.length];
+                  actions.handleSelectPathStyle(nextStyle);
+                } else {
+                  actions.handleRotatePlacementOrSelection();
+                }
+                gamepadManagerRef.current.rumble('click');
+              }
+
+              // B cancels move/tool or dismisses level-up banner
+              if (gp.justPressed(GP_BTN.B)) {
+                if (movingBuildingIdRef.current) {
+                  actions.cancelMoving();
+                  gamepadManagerRef.current.rumble('click');
+                } else if (toolRef.current !== 'select') {
+                  actions.setTool('select');
+                  gamepadManagerRef.current.rumble('click');
+                } else if (sim.recentLevelUp) {
+                  actions.handleDismissLevelUp();
+                  sound.playClick();
+                  gamepadManagerRef.current.rumble('click');
+                }
+              }
+
+              // A inspects, builds, moves, or holds to continuously paint paths / demolish
+              if (gp.justPressed(GP_BTN.A)) {
+                pointerRef.current.lastPaintedKey = '';
+                if (toolRef.current === 'select') {
+                  if (actions.selectAtScreenPos(centerX, centerY)) {
+                    gamepadManagerRef.current.rumble('click');
+                  }
+                } else if (hoverTileRef.current) {
+                  const outcome = actions.applyToolAt(hoverTileRef.current, false);
+                  if (outcome) gamepadManagerRef.current.rumble(outcome);
+                } else {
+                  sound.playError();
+                  gamepadManagerRef.current.rumble('error');
+                }
+              } else if (
+                gp.isHeld(GP_BTN.A) &&
+                (toolRef.current === 'path' || toolRef.current === 'demolish') &&
+                hoverTileRef.current
+              ) {
+                const outcome = actions.applyToolAt(hoverTileRef.current, true);
+                if (outcome) gamepadManagerRef.current.rumble(outcome);
+              }
+            }
+          }
+        }
+      }
+
       if (mode === 'TITLE_MENU') {
         cam.rotation = 0;
         const center = gridToWorld(8.6, 9.6, 0, 0);
@@ -792,6 +1249,7 @@ export default function App() {
         placementRotation: placementRotationRef.current,
         pathStyle: pathStyleRef.current,
         timeSec: clockSec,
+        showGamepadTileHighlight: gamepadActiveRef.current && mode === 'PLAYING',
       });
 
       rafId = window.requestAnimationFrame(frame);
@@ -810,6 +1268,7 @@ export default function App() {
   // Keyboard controls & window blur cleanup
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      deactivateGamepadMode();
       const mode = screenRef.current;
 
       if (mode === 'TITLE_MENU') {
@@ -1059,39 +1518,44 @@ export default function App() {
     return null;
   };
 
-  const applyToolAt = (tile: GridPoint, isContinuousDrag: boolean) => {
+  const applyToolAt = (tile: GridPoint, isContinuousDrag: boolean): RumblePreset | null => {
     const sim = simRef.current!;
     const tool = toolRef.current;
     const k = `${tile.x},${tile.y}`;
-    if (isContinuousDrag && pointerRef.current.lastPaintedKey === k) return;
+    if (isContinuousDrag && pointerRef.current.lastPaintedKey === k) return null;
 
     if (tool === 'path') {
       if (sim.placeWithTool('path', tile.x, tile.y, 0, pathStyleRef.current)) {
         pointerRef.current.lastPaintedKey = k;
         syncHud();
+        return 'click';
       } else if (!isContinuousDrag) {
         sound.playError();
+        return 'error';
       }
-      return;
+      return null;
     }
 
     if (tool === 'demolish') {
       if (sim.demolishAt(tile.x, tile.y)) {
         pointerRef.current.lastPaintedKey = k;
         syncHud();
+        return 'demolish';
       }
-      return;
+      return isContinuousDrag ? null : 'error';
     }
 
     if (tool === 'move') {
-      if (isContinuousDrag) return;
+      if (isContinuousDrag) return null;
       const activeMoveId = movingBuildingIdRef.current;
       if (!activeMoveId) {
         const picked = sim.getBuildingAt(tile.x, tile.y);
         if (picked && picked.kind !== 'entrance') {
           startMovingBuilding(picked.id);
+          return 'click';
         } else {
           sound.playError();
+          return 'error';
         }
       } else {
         if (sim.moveBuilding(activeMoveId, tile.x, tile.y, placementRotationRef.current)) {
@@ -1100,27 +1564,31 @@ export default function App() {
           toolRef.current = 'select';
           setActiveTool('select');
           syncHud();
+          return 'build';
         } else {
           sound.playError();
+          return 'error';
         }
       }
-      return;
     }
 
     if (tool !== 'select' && !isContinuousDrag) {
       if (sim.placeWithTool(tool, tile.x, tile.y, placementRotationRef.current, pathStyleRef.current)) {
         pointerRef.current.lastPaintedKey = k;
         syncHud();
+        return 'build';
       } else {
         sound.playError();
+        return 'error';
       }
     }
+    return null;
   };
 
-  const selectAtScreenPos = (clientX: number, clientY: number) => {
+  const selectAtScreenPos = (clientX: number, clientY: number): boolean => {
     const canvas = canvasRef.current;
     const sim = simRef.current!;
-    if (!canvas) return;
+    if (!canvas) return false;
     const rect = canvas.getBoundingClientRect();
     const sx = clientX - rect.left;
     const sy = clientY - rect.top;
@@ -1146,7 +1614,7 @@ export default function App() {
       sim.selection = { type: 'staff', id: closestStaffId };
       sound.playClick();
       syncHud();
-      return;
+      return true;
     }
 
     // 2. Check walking/queuing visitors
@@ -1167,7 +1635,7 @@ export default function App() {
       sim.selection = { type: 'visitor', id: closestVisitorId };
       sound.playClick();
       syncHud();
-      return;
+      return true;
     }
 
     // 3. Check 3D building visual bounds first (so clicking any part of a ride/shop works),
@@ -1178,7 +1646,7 @@ export default function App() {
       sim.selection = { type: 'building', id: hitBuilding.id };
       sound.playClick();
       syncHud();
-      return;
+      return true;
     }
 
     const tile = pickTileFromEvent(clientX, clientY);
@@ -1186,7 +1654,7 @@ export default function App() {
       if (sim.litter.has(tileKey(tile.x, tile.y))) {
         sim.cleanLitterAt(tile.x, tile.y);
         syncHud();
-        return;
+        return true;
       }
 
       if (!sim.isTileUnlocked(tile.x, tile.y)) {
@@ -1196,16 +1664,42 @@ export default function App() {
           sim.selection = { type: 'plot', id: plot.id };
           sound.playClick();
           syncHud();
-          return;
+          return true;
         }
       }
     }
 
     sim.selection = null;
     syncHud();
+    return false;
+  };
+
+  gamepadActionsRef.current = {
+    setTool,
+    handleSelectCategory,
+    handleSelectPathStyle,
+    handleRotatePlacementOrSelection,
+    rotateTerrain,
+    centerCamera,
+    handleSetSpeed,
+    handleOpenEntrance,
+    handleToggleDrawer,
+    handleContinueSlot,
+    handleStartNewSlot,
+    setScreenMode,
+    cancelMoving,
+    handleDismissLevelUp,
+    handleChangePrice,
+    syncHud,
+    flashSaveFeedback,
+    applyToolAt,
+    selectAtScreenPos,
+    pickTileFromEvent,
+    getSlots: () => saveSlots,
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    deactivateGamepadMode();
     if (screenRef.current !== 'PLAYING') return;
     e.currentTarget.setPointerCapture(e.pointerId);
 
@@ -1453,9 +1947,48 @@ export default function App() {
   const hasInspectorOpen = Boolean(
     hud.selectedBuilding || hud.selectedVisitor || hud.selectedStaff || hud.selectedPlot
   );
+  const gamepadLabels = getGamepadLabels(gamepadFamily);
+  const hasAnyPanelOpen = hasInspectorOpen || rightDrawer !== 'none';
+
+  const gamepadHintText = (() => {
+    if (!gamepadActive || screen !== 'PLAYING') return null;
+    if (hasInspectorOpen) {
+      return hud.selectedBuilding
+        ? `D-Pad Navegar · ${gamepadLabels.confirm} Confirmar · ${gamepadLabels.lb}/${gamepadLabels.rb} Preço · ${gamepadLabels.rotate} Girar · ${gamepadLabels.cancel} Fechar`
+        : `D-Pad Navegar · ${gamepadLabels.confirm} Confirmar · Dir. Rolar · ${gamepadLabels.cancel} Fechar`;
+    }
+    if (rightDrawer !== 'none') {
+      return `D-Pad Navegar · ${gamepadLabels.confirm} Selecionar · ${gamepadLabels.category} Aba · Dir. Rolar · ${gamepadLabels.lt}/${gamepadLabels.rt} Painéis · ${gamepadLabels.cancel} Fechar`;
+    }
+    if (movingBuildingObj) {
+      return `${gamepadLabels.confirm} Colocar · ${gamepadLabels.rotate} Girar · ${gamepadLabels.cancel} Cancelar`;
+    }
+    if (activeTool === 'path') {
+      return `Segure ${gamepadLabels.confirm} Pintar · ${gamepadLabels.rotate} Piso · ${gamepadLabels.category} Categoria · ${gamepadLabels.cancel} Voltar`;
+    }
+    if (activeTool === 'demolish') {
+      return `Segure ${gamepadLabels.confirm} Demolir · D-Pad Ferramentas · ${gamepadLabels.cancel} Voltar`;
+    }
+    if (activeTool !== 'select') {
+      return `${gamepadLabels.confirm} Construir · ${gamepadLabels.rotate} Girar · ${gamepadLabels.category} Categoria · ${gamepadLabels.cancel} Voltar`;
+    }
+    return `${gamepadLabels.confirm} Inspecionar · D-Pad Itens/Vel. · ${gamepadLabels.category} Categoria · ${gamepadLabels.lb}/${gamepadLabels.rb} Girar · ${gamepadLabels.lt}/${gamepadLabels.rt} Painéis`;
+  })();
+
+  const reticleColor =
+    activeTool === 'demolish'
+      ? '#DC2626'
+      : activeTool === 'move'
+        ? '#2563EB'
+        : activeTool === 'select'
+          ? '#F2A922'
+          : '#22A06B';
 
   return (
-    <div className="relative w-full h-full overflow-hidden bg-[#CBE7F5]">
+    <div
+      data-gamepad-mode={gamepadActive ? 'true' : 'false'}
+      className="relative w-full h-full overflow-hidden bg-[#CBE7F5]"
+    >
       <canvas
         ref={canvasRef}
         onPointerDown={handlePointerDown}
@@ -1468,12 +2001,52 @@ export default function App() {
         onWheel={handleWheel}
         onContextMenu={(e) => e.preventDefault()}
         className="park-canvas block w-full h-full"
-        style={{ cursor: canvasCursor }}
+        style={{ cursor: gamepadActive ? 'none' : canvasCursor }}
       />
+
+      {/* Console-style Center Reticle (visible only while actively using a Gamepad) */}
+      {gamepadActive && screen === 'PLAYING' && (
+        <div
+          className="fixed left-1/2 top-1/2 -translate-x-1/2 -translate-y-1/2 z-15 pointer-events-none"
+          aria-hidden="true"
+        >
+          <svg
+            viewBox="0 0 44 44"
+            className="w-9 h-9 drop-shadow-[0_1px_2px_rgba(0,0,0,0.45)]"
+          >
+            <circle
+              cx="22"
+              cy="22"
+              r="11"
+              fill="none"
+              stroke="#FFFDF7"
+              strokeWidth="3.2"
+              opacity="0.92"
+            />
+            <circle
+              cx="22"
+              cy="22"
+              r="11"
+              fill="none"
+              stroke={reticleColor}
+              strokeWidth="1.8"
+            />
+            <line x1="22" y1="4" x2="22" y2="10" stroke="#FFFDF7" strokeWidth="2.4" strokeLinecap="round" />
+            <line x1="22" y1="34" x2="22" y2="40" stroke="#FFFDF7" strokeWidth="2.4" strokeLinecap="round" />
+            <line x1="4" y1="22" x2="10" y2="22" stroke="#FFFDF7" strokeWidth="2.4" strokeLinecap="round" />
+            <line x1="34" y1="22" x2="40" y2="22" stroke="#FFFDF7" strokeWidth="2.4" strokeLinecap="round" />
+            <circle cx="22" cy="22" r="2.3" fill={reticleColor} stroke="#FFFDF7" strokeWidth="1" />
+          </svg>
+        </div>
+      )}
 
       {screen === 'TITLE_MENU' && (
         <TitleScreen
           slots={saveSlots}
+          selectedSlot={titleSelectedSlot}
+          onSelectSlot={setTitleSelectedSlot}
+          gamepadConnected={gamepadConnected}
+          gamepadLabels={gamepadLabels}
           cloudEnabled={isSupabaseConfigured}
           cloudUser={cloudUser}
           cloudSyncing={cloudSyncing}
@@ -1750,12 +2323,27 @@ export default function App() {
             </div>
           )}
 
-          {contextualBanner && (
-            <div className="fixed bottom-[120px] left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden sm:block landscape-short:hidden">
-              <div className="park-panel rounded-xl px-3.5 py-1.5 text-xs font-semibold text-[#4A4740] whitespace-nowrap">
-                {contextualBanner}
+          {gamepadHintText ? (
+            <div
+              className={`fixed left-1/2 -translate-x-1/2 z-20 pointer-events-none ${
+                hasAnyPanelOpen
+                  ? 'bottom-[max(0.5rem,env(safe-area-inset-bottom))] sm:bottom-[120px] landscape-short:bottom-[max(0.4rem,env(safe-area-inset-bottom))]'
+                  : 'bottom-[max(7.6rem,calc(env(safe-area-inset-bottom)+7.1rem))] sm:bottom-[120px] landscape-short:bottom-[max(5.5rem,calc(env(safe-area-inset-bottom)+5.1rem))]'
+              }`}
+            >
+              <div className="park-panel rounded-xl px-3 py-1 text-[11px] font-semibold text-[#3D3A34] inline-flex items-center gap-1.5 whitespace-nowrap max-w-[92vw] overflow-hidden">
+                <Gamepad2 className="w-3.5 h-3.5 text-[#E54D3C] shrink-0" />
+                <span className="truncate">{gamepadHintText}</span>
               </div>
             </div>
+          ) : (
+            contextualBanner && (
+              <div className="fixed bottom-[120px] left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden sm:block landscape-short:hidden">
+                <div className="park-panel rounded-xl px-3.5 py-1.5 text-xs font-semibold text-[#4A4740] whitespace-nowrap">
+                  {contextualBanner}
+                </div>
+              </div>
+            )
           )}
 
           <BuildToolbar
@@ -1768,6 +2356,7 @@ export default function App() {
             pathStyle={pathStyle}
             placementRotation={placementRotation}
             hiddenOnMobile={hasInspectorOpen || rightDrawer !== 'none'}
+            gamepadActive={gamepadActive}
             onSelectCategory={handleSelectCategory}
             onSelectTool={setTool}
             onSelectPathStyle={handleSelectPathStyle}
@@ -1782,6 +2371,8 @@ export default function App() {
           activeSlot={hud.activeSlot}
           gameMode={hud.gameMode}
           muted={muted}
+          gamepadConnected={gamepadConnected}
+          gamepadLabels={gamepadLabels}
           cloudEnabled={isSupabaseConfigured}
           cloudUser={cloudUser}
           cloudSyncing={cloudSyncing}

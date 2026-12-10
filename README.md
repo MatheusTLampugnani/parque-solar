@@ -48,6 +48,25 @@ Jogo 2D isométrico de gestão de parque de diversões feito com **React**, **Ty
 - **Pinça com 2 dedos**: aproximar ou afastar o zoom
 - **Toque rápido**: inspecionar visitantes/obras, construir ou expandir terrenos bloqueados
 
+### Controle / Gamepad (Xbox, PlayStation, Switch Pro, Steam Deck)
+Suporte nativo via **Gamepad API** com mira central estilo console, vibração (*rumble*) e navegação completa em menus e painéis:
+
+| Controle (Xbox / PS) | Função |
+| --- | --- |
+| Analógico esquerdo | Mover câmera / mirar no grid (e navegar nos menus) |
+| Analógico direito (↑ / ↓) | Zoom (ou rolar painel aberto) |
+| `A` / `✕` | Inspecionar, construir, confirmar (segure para pintar caminho ou demolir) |
+| `B` / `○` | Cancelar ferramenta, fechar painel ou voltar |
+| `X` / `□` | Girar construção ou alternar estilo do piso |
+| `Y` / `△` | Trocar categoria de construção (ou aba no painel aberto) |
+| D-Pad `←` / `→` | Alternar ferramenta na barra de construção |
+| D-Pad `↑` / `↓` | Alterar velocidade do jogo (ou navegar botões no painel aberto) |
+| `LB` / `RB` (`L1` / `R1`) | Girar terreno (ou ajustar preço no inspetor) |
+| `LT` / `RT` (`L2` / `R2`) | Alternar painéis (Finanças, Missões, Níveis, Equipe, Avaliações) |
+| `L3` | Centralizar câmera |
+| `View` / `Create` | Abrir/fechar inspetor da entrada |
+| `Menu` / `Options` | Pausar / retomar |
+
 ## Tecnologias
 
 - [React 19](https://react.dev/) + [TypeScript](https://www.typescriptlang.org/)

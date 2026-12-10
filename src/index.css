@@ -77,3 +77,9 @@
 .park-btn:active:not(:disabled) {
   transform: translateY(1px);
 }
+
+[data-gamepad-mode="true"] [data-gamepad-scope] button:focus {
+  outline: 2.5px solid #e54d3c;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(242, 169, 34, 0.32);
+}

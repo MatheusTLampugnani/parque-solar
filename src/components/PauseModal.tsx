@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Cloud, CloudOff, Home, LogOut, Play, RotateCcw, Save, Volume2, VolumeX } from 'lucide-react';
+import { Cloud, CloudOff, Gamepad2, Home, LogOut, Play, RotateCcw, Save, Volume2, VolumeX } from 'lucide-react';
+import { GamepadLabels } from '../game/gamepad';
 import { GameMode } from '../game/types';
 import { CloudUserInfo } from './TitleScreen';
 
@@ -7,6 +8,8 @@ interface PauseModalProps {
   activeSlot: number;
   gameMode: GameMode;
   muted: boolean;
+  gamepadConnected?: boolean;
+  gamepadLabels?: GamepadLabels;
   cloudEnabled?: boolean;
   cloudUser?: CloudUserInfo | null;
   cloudSyncing?: boolean;
@@ -23,6 +26,8 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   activeSlot,
   gameMode,
   muted,
+  gamepadConnected = false,
+  gamepadLabels,
   cloudEnabled = false,
   cloudUser = null,
   cloudSyncing = false,
@@ -38,7 +43,10 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1F2937]/45 p-3 sm:p-4 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
-      <div className="park-panel rounded-2xl landscape-short:rounded-xl w-full max-w-md landscape-short:max-w-lg max-h-[92dvh] overflow-y-auto touch-scroll-y p-5 sm:p-6 landscape-short:p-3.5 flex flex-col gap-4 sm:gap-5 landscape-short:gap-2.5">
+      <div
+        data-gamepad-scope="pause"
+        className="park-panel rounded-2xl landscape-short:rounded-xl w-full max-w-md landscape-short:max-w-lg max-h-[92dvh] overflow-y-auto touch-scroll-y p-5 sm:p-6 landscape-short:p-3.5 flex flex-col gap-4 sm:gap-5 landscape-short:gap-2.5"
+      >
         <div>
           <h2 className="font-display font-bold text-2xl landscape-short:text-lg text-[#2B2A27]">Jogo Pausado</h2>
           <p className="text-sm landscape-short:text-xs text-[#6E695E] mt-1 landscape-short:mt-0.5">
@@ -186,6 +194,36 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             Voltar à Tela Inicial
           </button>
         </div>
+
+        {/* Gamepad Controls Reference (shown when controller is connected) */}
+        {gamepadConnected && gamepadLabels && (
+          <div className="pt-3 landscape-short:pt-2 border-t border-[#E6DFCE] space-y-1.5 text-xs landscape-short:text-[11px] text-[#5C574D]">
+            <div className="font-bold text-[#2B2A27] inline-flex items-center gap-1.5">
+              <Gamepad2 className="w-3.5 h-3.5 text-[#E54D3C]" />
+              <span>Controles no Gamepad</span>
+            </div>
+            <div className="grid grid-cols-2 gap-y-1 gap-x-3">
+              <div>
+                <span className="font-mono-num font-bold text-[#2B2A27]">Esq. / Dir.</span> Câmera / Zoom
+              </div>
+              <div>
+                <span className="font-mono-num font-bold text-[#2B2A27]">{gamepadLabels.confirm} / {gamepadLabels.cancel}</span> Ação / Voltar
+              </div>
+              <div>
+                <span className="font-mono-num font-bold text-[#2B2A27]">{gamepadLabels.rotate} / {gamepadLabels.category}</span> Girar / Categoria
+              </div>
+              <div>
+                <span className="font-mono-num font-bold text-[#2B2A27]">{gamepadLabels.lb} / {gamepadLabels.rb}</span> Terreno / Preço
+              </div>
+              <div>
+                <span className="font-mono-num font-bold text-[#2B2A27]">D-Pad</span> Itens e velocidade
+              </div>
+              <div>
+                <span className="font-mono-num font-bold text-[#2B2A27]">{gamepadLabels.lt} / {gamepadLabels.rt}</span> Painéis do parque
+              </div>
+            </div>
+          </div>
+        )}
 
         {/* Mobile Touch Controls Reference */}
         <div className="sm:hidden touch-device:block desktop-device:hidden pt-3 landscape-short:pt-2 border-t border-[#E6DFCE] space-y-1 text-xs landscape-short:text-[11px] text-[#5C574D]">

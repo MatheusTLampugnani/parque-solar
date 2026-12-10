@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
-import { Cloud, Compass, LogOut, Play, Sparkles, Trash2 } from 'lucide-react';
+import { Cloud, Compass, Gamepad2, LogOut, Play, Sparkles, Trash2 } from 'lucide-react';
+import { GamepadLabels } from '../game/gamepad';
 import { GameMode, SaveSlotSummary } from '../game/types';
 
 export interface CloudUserInfo {
@@ -10,6 +11,10 @@ export interface CloudUserInfo {
 
 interface TitleScreenProps {
   slots: SaveSlotSummary[];
+  selectedSlot?: number;
+  onSelectSlot?: (slot: number) => void;
+  gamepadConnected?: boolean;
+  gamepadLabels?: GamepadLabels;
   cloudEnabled: boolean;
   cloudUser: CloudUserInfo | null;
   cloudSyncing: boolean;
@@ -23,6 +28,10 @@ interface TitleScreenProps {
 
 export const TitleScreen: React.FC<TitleScreenProps> = ({
   slots,
+  selectedSlot: controlledSlot,
+  onSelectSlot,
+  gamepadConnected = false,
+  gamepadLabels,
   cloudEnabled,
   cloudUser,
   cloudSyncing,
@@ -34,7 +43,12 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onDeleteSlot,
 }) => {
   const defaultSlot = slots.find((s) => s.exists)?.slot ?? 1;
-  const [selectedSlot, setSelectedSlot] = useState<number>(defaultSlot);
+  const [internalSlot, setInternalSlot] = useState<number>(defaultSlot);
+  const selectedSlot = controlledSlot ?? internalSlot;
+  const setSelectedSlot = (slot: number) => {
+    setInternalSlot(slot);
+    onSelectSlot?.(slot);
+  };
   const [confirmDeleteSlot, setConfirmDeleteSlot] = useState<number | null>(null);
 
   const activeSummary = slots.find((s) => s.slot === selectedSlot) ?? slots[0];
@@ -320,13 +334,26 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           )}
         </div>
 
-        {/* Single flat control-hint line tailored to touch vs desktop */}
-        <p className="text-xs landscape-short:text-[10.5px] font-medium text-[#5E5A51] tracking-tight sm:hidden touch-device:block desktop-device:hidden">
-          Arraste para mover · Pinça para zoom · Toque para construir ou inspecionar
-        </p>
-        <p className="text-xs landscape-short:text-[10.5px] font-medium text-[#5E5A51] tracking-tight hidden sm:block touch-device:hidden desktop-device:block">
-          WASD Mover · , / . Girar terreno · R Girar obra · Scroll Zoom · Espaço Pausar
-        </p>
+        {/* Single flat control-hint line tailored to gamepad, touch, or desktop */}
+        {gamepadConnected && gamepadLabels ? (
+          <p className="text-xs landscape-short:text-[10.5px] font-semibold text-[#3D3A34] tracking-tight inline-flex items-center gap-1.5 flex-wrap">
+            <Gamepad2 className="w-3.5 h-3.5 text-[#E54D3C] shrink-0" />
+            <span>
+              D-Pad / Analógico Escolher espaço · {gamepadLabels.confirm}{' '}
+              {activeSummary?.exists ? 'Continuar' : 'Modo Carreira'}
+              {!activeSummary?.exists ? ` · ${gamepadLabels.category} Modo Livre` : ''}
+            </span>
+          </p>
+        ) : (
+          <>
+            <p className="text-xs landscape-short:text-[10.5px] font-medium text-[#5E5A51] tracking-tight sm:hidden touch-device:block desktop-device:hidden">
+              Arraste para mover · Pinça para zoom · Toque para construir ou inspecionar
+            </p>
+            <p className="text-xs landscape-short:text-[10.5px] font-medium text-[#5E5A51] tracking-tight hidden sm:block touch-device:hidden desktop-device:block">
+              WASD Mover · , / . Girar terreno · R Girar obra · Scroll Zoom · Espaço Pausar
+            </p>
+          </>
+        )}
       </div>
     </div>
   );

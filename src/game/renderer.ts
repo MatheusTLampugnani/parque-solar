@@ -44,6 +44,7 @@ export interface RenderOptions {
   placementRotation: BuildingRotation;
   pathStyle: PathStyle;
   timeSec: number;
+  showGamepadTileHighlight?: boolean;
 }
 
 interface DepthItem {
@@ -343,9 +344,21 @@ export function renderPark(
     }
   }
 
-  // 5. Hover placement preview on ground
-  if (hoverTile && !sim.isDemoMode && tool !== 'select') {
-    drawHoverPreview(ctx, sim, tool, hoverTile, movingBuildingId, placementRotation, pathStyle);
+  // 5. Hover placement preview on ground (or subtle gamepad reticle tile highlight in select mode)
+  if (hoverTile && !sim.isDemoMode) {
+    if (tool !== 'select') {
+      drawHoverPreview(ctx, sim, tool, hoverTile, movingBuildingId, placementRotation, pathStyle);
+    } else if (opts.showGamepadTileHighlight) {
+      drawIsoDiamond(ctx, hoverTile.x, hoverTile.y, 1, 1, 1.5);
+      ctx.fillStyle = 'rgba(255, 253, 247, 0.16)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(43, 42, 39, 0.45)';
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+      ctx.strokeStyle = '#FFFDF7';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
   }
 
   // 6. Depth-sorted world objects (trees, buildings, walking/queuing visitors, staff)
