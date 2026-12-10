@@ -8,6 +8,7 @@ import {
 } from './catalog';
 import { ParkSimulation } from './simulation';
 import {
+  BuildableKind,
   BuildingInstance,
   BuildingKind,
   BuildingRotation,
@@ -767,17 +768,24 @@ export class ParkScene3D {
   private groundPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
 
   private terrainGroup = new THREE.Group();
+  private backdropGroup = new THREE.Group();
   private pathGroup = new THREE.Group();
   private treesGroup = new THREE.Group();
   private buildingsGroup = new THREE.Group();
   private actorsGroup = new THREE.Group();
+  private fxGroup = new THREE.Group();
   private ghostGroup = new THREE.Group();
   private selectionRing: THREE.Mesh;
 
   private buildingMeshes = new Map<string, { group: THREE.Group; sig: string }>();
   private actorMeshes = new Map<string, THREE.Group>();
   private litterMeshes = new Map<string, THREE.Mesh>();
+  private particleMeshes = new Map<number, THREE.Mesh>();
+  private floatingSprites = new Map<number, THREE.Sprite>();
   private needSpriteMats = new Map<string, THREE.SpriteMaterial>();
+  private badgeSpriteMats = new Map<string, THREE.SpriteMaterial>();
+  private nightLights: THREE.PointLight[] = [];
+  private rainLines: THREE.LineSegments | null = null;
 
   private lastPlotSig = '';
   private lastPathSig = '';
@@ -814,12 +822,18 @@ export class ParkScene3D {
     this.sunLight.shadow.bias = -0.0006;
     this.scene.add(this.sunLight);
 
+    this.scene.add(this.backdropGroup);
     this.scene.add(this.terrainGroup);
     this.scene.add(this.pathGroup);
     this.scene.add(this.treesGroup);
     this.scene.add(this.buildingsGroup);
     this.scene.add(this.actorsGroup);
+    this.scene.add(this.fxGroup);
     this.scene.add(this.ghostGroup);
+
+    this.initEnvironmentBackdrop();
+    this.initNightLights();
+    this.initRain();
 
     this.selectionRing = new THREE.Mesh(
       new THREE.RingGeometry(0.45, 0.56, 28),
@@ -829,6 +843,133 @@ export class ParkScene3D {
     this.selectionRing.position.y = 0.05;
     this.selectionRing.visible = false;
     this.scene.add(this.selectionRing);
+  }
+
+  private initEnvironmentBackdrop(): void {
+    // Rolling low-poly valley floor & hills around the park
+    const valleyMat = makeMat(0x5da245, 0.95);
+    const hillMatA = makeMat(0x4f913a, 0.95);
+    const hillMatB = makeMat(0x448031, 0.95);
+    const waterMat = makeMat(0x38bdf8, 0.18, 0.15);
+    addPart(this.backdropGroup, SHARED_BOX, valleyMat, 9, -0.62, 9, 140, 0.1, 140, false);
+
+    // Scenic lake along the eastern/southern valley edge
+    addPart(this.backdropGroup, SHARED_BOX, waterMat, 33, -0.52, 12, 18, 0.08, 34, false);
+    addPart(this.backdropGroup, SHARED_BOX, waterMat, 12, -0.52, 34, 30, 0.08, 16, false);
+
+    const hills: Array<[number, number, number, number]> = [
+      [-18, -14, 16, 4.2],
+      [-6, -20, 20, 5.5],
+      [14, -22, 22, 6.2],
+      [30, -16, 18, 4.8],
+      [-22, 4, 18, 4.6],
+      [-20, 22, 16, 3.8],
+      [34, -2, 14, 3.4],
+      [-12, 34, 18, 4.0],
+    ];
+    hills.forEach(([hx, hz, rad, ht], idx) => {
+      addPart(
+        this.backdropGroup,
+        SHARED_CONE,
+        idx % 2 === 0 ? hillMatA : hillMatB,
+        hx,
+        -0.55 + ht * 0.5,
+        hz,
+        rad,
+        ht,
+        rad,
+        false
+      );
+    });
+  }
+
+  private initNightLights(): void {
+    for (let i = 0; i < 8; i++) {
+      const light = new THREE.PointLight(0xfde047, 0, 8.5, 1.8);
+      light.position.set(0, 1.35, 0);
+      this.fxGroup.add(light);
+      this.nightLights.push(light);
+    }
+  }
+
+  private initRain(): void {
+    const count = 240;
+    const positions = new Float32Array(count * 6);
+    for (let i = 0; i < count; i++) {
+      const rx = (Math.random() - 0.5) * 34;
+      const ry = Math.random() * 14 + 0.5;
+      const rz = (Math.random() - 0.5) * 34;
+      positions[i * 6 + 0] = rx;
+      positions[i * 6 + 1] = ry;
+      positions[i * 6 + 2] = rz;
+      positions[i * 6 + 3] = rx - 0.12;
+      positions[i * 6 + 4] = ry - 0.65;
+      positions[i * 6 + 5] = rz;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: 0xdbeafe,
+      transparent: true,
+      opacity: 0.55,
+    });
+    this.rainLines = new THREE.LineSegments(geo, mat);
+    this.rainLines.visible = false;
+    this.fxGroup.add(this.rainLines);
+  }
+
+  private getBadgeSpriteMaterial(
+    key: string,
+    text: string,
+    bgColor: string,
+    textColor = '#FFFDF7'
+  ): THREE.SpriteMaterial {
+    const cacheKey = `${key}:${text}:${bgColor}:${textColor}`;
+    const cached = this.badgeSpriteMats.get(cacheKey);
+    if (cached) return cached;
+
+    const c = document.createElement('canvas');
+    c.width = 256;
+    c.height = 64;
+    const g = c.getContext('2d')!;
+    g.fillStyle = bgColor;
+    g.strokeStyle = 'rgba(255, 253, 247, 0.92)';
+    g.lineWidth = 4;
+    const r = 20;
+    const x = 10;
+    const y = 10;
+    const w = c.width - 20;
+    const h = c.height - 20;
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.lineTo(x + w - r, y);
+    g.quadraticCurveTo(x + w, y, x + w, y + r);
+    g.lineTo(x + w, y + h - r);
+    g.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    g.lineTo(x + r, y + h);
+    g.quadraticCurveTo(x, y + h, x, y + h - r);
+    g.lineTo(x, y + r);
+    g.quadraticCurveTo(x, y, x + r, y);
+    g.closePath();
+    g.fill();
+    g.stroke();
+
+    g.fillStyle = textColor;
+    g.font = '800 28px "Plus Jakarta Sans", sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, c.width / 2, c.height / 2 + 1);
+
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    const mat = new THREE.SpriteMaterial({
+      map: tex,
+      transparent: true,
+      depthTest: false,
+      depthWrite: false,
+    });
+    this.badgeSpriteMats.set(cacheKey, mat);
+    return mat;
   }
 
   public resize(width: number, height: number): void {
@@ -1083,12 +1224,36 @@ export class ParkScene3D {
     const stoneMat = makeMat(0xd9d1bc, 0.85);
     const brickMat = makeMat(0xc97b63, 0.85);
     const woodMat = makeMat(0xb68652, 0.85);
+    const bridgeDeckMat = makeMat(0xc7925b, 0.78);
+    const bridgePillarMat = makeMat(0x78350f, 0.85);
+    const bridgeRailMat = makeMat(0xd97706, 0.7);
 
     sim.paths.forEach((k) => {
       const [x, y] = k.split(',').map(Number);
       const st = sim.pathStyles.get(k) ?? 'stone';
-      const mat = st === 'brick' ? brickMat : st === 'wood' ? woodMat : stoneMat;
-      addPart(this.pathGroup, SHARED_BOX, mat, x + 0.5, 0.02, y + 0.5, 0.96, 0.05, 0.96, false);
+      if (st === 'bridge') {
+        // Elevated walkway deck + support pillars + railings
+        addPart(this.pathGroup, SHARED_BOX, bridgeDeckMat, x + 0.5, 0.55, y + 0.5, 0.98, 0.08, 0.98);
+        addPart(this.pathGroup, SHARED_CYL, bridgePillarMat, x + 0.14, 0.27, y + 0.14, 0.1, 0.54, 0.1);
+        addPart(this.pathGroup, SHARED_CYL, bridgePillarMat, x + 0.86, 0.27, y + 0.14, 0.1, 0.54, 0.1);
+        addPart(this.pathGroup, SHARED_CYL, bridgePillarMat, x + 0.14, 0.27, y + 0.86, 0.1, 0.54, 0.1);
+        addPart(this.pathGroup, SHARED_CYL, bridgePillarMat, x + 0.86, 0.27, y + 0.86, 0.1, 0.54, 0.1);
+        if (sim.pathStyles.get(`${x},${y - 1}`) !== 'bridge') {
+          addPart(this.pathGroup, SHARED_BOX, bridgeRailMat, x + 0.5, 0.7, y + 0.06, 0.96, 0.22, 0.06);
+        }
+        if (sim.pathStyles.get(`${x},${y + 1}`) !== 'bridge') {
+          addPart(this.pathGroup, SHARED_BOX, bridgeRailMat, x + 0.5, 0.7, y + 0.94, 0.96, 0.22, 0.06);
+        }
+        if (sim.pathStyles.get(`${x - 1},${y}`) !== 'bridge') {
+          addPart(this.pathGroup, SHARED_BOX, bridgeRailMat, x + 0.06, 0.7, y + 0.5, 0.06, 0.22, 0.96);
+        }
+        if (sim.pathStyles.get(`${x + 1},${y}`) !== 'bridge') {
+          addPart(this.pathGroup, SHARED_BOX, bridgeRailMat, x + 0.94, 0.7, y + 0.5, 0.06, 0.22, 0.96);
+        }
+      } else {
+        const mat = st === 'brick' ? brickMat : st === 'wood' ? woodMat : stoneMat;
+        addPart(this.pathGroup, SHARED_BOX, mat, x + 0.5, 0.02, y + 0.5, 0.96, 0.05, 0.96, false);
+      }
     });
   }
 
@@ -1153,6 +1318,52 @@ export class ParkScene3D {
           gondola.position.y = b.kind === 'haunted_house' ? 1.7 + t * 0.28 : 0.45 + t * 2.7;
         }
       }
+
+      // Status badge & level stars sprite
+      let statusBadge = grp.getObjectByName('statusBadge') as THREE.Sprite | undefined;
+      let badgeKey = '';
+      let badgeText = '';
+      let badgeBg = '';
+      let badgeColor = '#FFFDF7';
+      if (b.broken) {
+        badgeKey = 'broken';
+        badgeText = 'Quebrou!';
+        badgeBg = '#DC2626';
+      } else if (!b.connected && b.kind !== 'entrance') {
+        badgeKey = 'disc';
+        badgeText = 'Conecte caminho';
+        badgeBg = '#D97706';
+      } else if (b.kind !== 'entrance' && isShopKind(b.kind) && b.stock <= 0) {
+        badgeKey = 'stock';
+        badgeText = 'Sem estoque';
+        badgeBg = '#EA580C';
+      } else if (b.kind !== 'entrance' && b.level >= 2) {
+        badgeKey = `lvl_${b.level}`;
+        badgeText = b.level === 3 ? '★★★' : '★★';
+        badgeBg = 'rgba(43, 42, 39, 0.85)';
+        badgeColor = '#FACC15';
+      }
+
+      if (badgeText) {
+        if (!statusBadge) {
+          statusBadge = new THREE.Sprite();
+          statusBadge.name = 'statusBadge';
+          statusBadge.renderOrder = 10;
+          grp.add(statusBadge);
+        }
+        const badgeY = isShopKind(b.kind) ? 1.5 : 2.35;
+        statusBadge.position.set(b.width * 0.5, badgeY, b.height * 0.5);
+        statusBadge.scale.set(badgeColor === '#FACC15' ? 1.55 : 1.95, 0.45, 1);
+        statusBadge.material = this.getBadgeSpriteMaterial(
+          badgeKey,
+          badgeText,
+          badgeBg,
+          badgeColor
+        );
+        statusBadge.visible = true;
+      } else if (statusBadge) {
+        statusBadge.visible = false;
+      }
     }
 
     this.buildingMeshes.forEach((entry, id) => {
@@ -1200,7 +1411,9 @@ export class ParkScene3D {
         this.actorsGroup.add(grp);
         this.actorMeshes.set(key, grp);
       }
-      grp.position.set(s.x, 0, s.y);
+      const staffBridgeY =
+        sim.pathStyles.get(`${Math.floor(s.x)},${Math.floor(s.y)}`) === 'bridge' ? 0.56 : 0;
+      grp.position.set(s.x, staffBridgeY, s.y);
     }
 
     for (const v of sim.visitors) {
@@ -1262,7 +1475,9 @@ export class ParkScene3D {
           nObj.visible = false;
         }
       }
-      grp.position.set(v.x, 0, v.y);
+      const visBridgeY =
+        sim.pathStyles.get(`${Math.floor(v.x)},${Math.floor(v.y)}`) === 'bridge' ? 0.56 : 0;
+      grp.position.set(v.x, visBridgeY, v.y);
     }
 
     this.actorMeshes.forEach((grp, key) => {
@@ -1381,6 +1596,127 @@ export class ParkScene3D {
     this.ghostGroup.add(arrow);
   }
 
+  private syncNightLights(sim: ParkSimulation, isNight: boolean): void {
+    if (!isNight) {
+      for (const l of this.nightLights) l.intensity = 0;
+      return;
+    }
+    const sources = sim.buildings.filter(
+      (b) => b.kind === 'lamp_post' || b.kind === 'light_fountain' || b.kind === 'cinema_4d'
+    );
+    for (let i = 0; i < this.nightLights.length; i++) {
+      const l = this.nightLights[i];
+      const src = sources[i];
+      if (!src) {
+        l.intensity = 0;
+        continue;
+      }
+      l.color.setHex(src.kind === 'lamp_post' ? 0xfde047 : 0x38bdf8);
+      l.intensity = src.kind === 'lamp_post' ? 2.4 : 3.0;
+      l.position.set(src.x + src.width * 0.5, 1.45, src.y + src.height * 0.5);
+    }
+  }
+
+  private syncRain(sim: ParkSimulation, cam: Camera3DState): void {
+    if (!this.rainLines) return;
+    const isRain = sim.weather === 'rainy';
+    this.rainLines.visible = isRain;
+    if (!isRain) return;
+
+    this.rainLines.position.set(cam.targetX, 0, cam.targetZ);
+    const pos = this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const arr = pos.array as Float32Array;
+    for (let i = 0; i < arr.length; i += 6) {
+      arr[i + 1] -= 0.42;
+      arr[i + 4] -= 0.42;
+      arr[i + 0] -= 0.04;
+      arr[i + 3] -= 0.04;
+      if (arr[i + 4] < 0) {
+        const ny = 12 + Math.random() * 4;
+        const nx = (Math.random() - 0.5) * 34;
+        arr[i + 0] = nx;
+        arr[i + 1] = ny;
+        arr[i + 3] = nx - 0.12;
+        arr[i + 4] = ny - 0.65;
+      }
+    }
+    pos.needsUpdate = true;
+  }
+
+  private syncParticles(sim: ParkSimulation): void {
+    const active = new Set<number>();
+    for (let i = 0; i < sim.particles.length; i++) {
+      const p = sim.particles[i];
+      active.add(i);
+      let m = this.particleMeshes.get(i);
+      if (!m) {
+        m = new THREE.Mesh(
+          SHARED_SPHERE,
+          new THREE.MeshBasicMaterial({ color: p.color, transparent: true })
+        );
+        this.fxGroup.add(m);
+        this.particleMeshes.set(i, m);
+      }
+      const life = Math.max(0, 1 - p.age / Math.max(0.1, p.duration));
+      const mat = m.material as THREE.MeshBasicMaterial;
+      mat.color.set(p.color);
+      mat.opacity = life * 0.85;
+      const sz = Math.max(0.05, p.size * 0.04 * life);
+      m.scale.set(sz, sz, sz);
+      m.position.set(p.gridX, Math.max(0.12, p.z * 0.03), p.gridY);
+    }
+    this.particleMeshes.forEach((m, idx) => {
+      if (!active.has(idx)) {
+        this.fxGroup.remove(m);
+        this.particleMeshes.delete(idx);
+      }
+    });
+  }
+
+  private syncFloatingTexts(sim: ParkSimulation): void {
+    const active = new Set<number>();
+    for (const ft of sim.floatingTexts) {
+      active.add(ft.id);
+      let sp = this.floatingSprites.get(ft.id);
+      if (!sp) {
+        const mat = this.getBadgeSpriteMaterial(`ft_${ft.color}`, ft.text, 'rgba(255, 253, 247, 0.92)');
+        // Re-render text in ft.color on a clean transparent label
+        const c = document.createElement('canvas');
+        c.width = 256;
+        c.height = 64;
+        const g = c.getContext('2d')!;
+        g.font = '800 28px "Plus Jakarta Sans", sans-serif';
+        g.textAlign = 'center';
+        g.textBaseline = 'middle';
+        g.lineWidth = 6;
+        g.strokeStyle = 'rgba(255, 253, 247, 0.95)';
+        g.strokeText(ft.text, 128, 32);
+        g.fillStyle = ft.color;
+        g.fillText(ft.text, 128, 32);
+        const tex = new THREE.CanvasTexture(c);
+        tex.colorSpace = THREE.SRGBColorSpace;
+        void mat;
+        sp = new THREE.Sprite(
+          new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false })
+        );
+        sp.scale.set(2.1, 0.52, 1);
+        this.fxGroup.add(sp);
+        this.floatingSprites.set(ft.id, sp);
+      }
+      const prog = Math.min(1, ft.age / Math.max(0.1, ft.duration));
+      (sp.material as THREE.SpriteMaterial).opacity = 1 - prog * prog;
+      sp.position.set(ft.gridX, 0.8 + ft.zOffset * 0.02 + prog * 1.1, ft.gridY);
+    }
+    this.floatingSprites.forEach((sp, id) => {
+      if (!active.has(id)) {
+        this.fxGroup.remove(sp);
+        (sp.material as THREE.SpriteMaterial).map?.dispose();
+        sp.material.dispose();
+        this.floatingSprites.delete(id);
+      }
+    });
+  }
+
   public render(sim: ParkSimulation, opts: Render3DOptions): void {
     this.applyCamera(opts.camera);
     const isNight = this.updateAtmosphere(sim);
@@ -1389,6 +1725,10 @@ export class ParkScene3D {
     this.syncTrees(sim);
     this.syncBuildings(sim, isNight);
     this.syncActorsAndLitter(sim);
+    this.syncNightLights(sim, isNight);
+    this.syncRain(sim, opts.camera);
+    this.syncParticles(sim);
+    this.syncFloatingTexts(sim);
     this.syncGhost(sim, opts);
     this.renderer.render(this.scene, this.camera);
   }
@@ -1451,4 +1791,115 @@ export class ParkScene3D {
   public dispose(): void {
     this.renderer.dispose();
   }
+}
+
+const thumbCache = new Map<string, string>();
+let thumbRenderer: THREE.WebGLRenderer | null = null;
+let thumbScene: THREE.Scene | null = null;
+let thumbCamera: THREE.PerspectiveCamera | null = null;
+
+function ensureThumbRenderer(): {
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+} | null {
+  if (typeof document === 'undefined') return null;
+  if (!thumbRenderer) {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 96;
+      canvas.height = 96;
+      thumbRenderer = new THREE.WebGLRenderer({
+        canvas,
+        alpha: true,
+        antialias: true,
+        preserveDrawingBuffer: true,
+      });
+      thumbRenderer.setSize(96, 96, false);
+      thumbRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+      thumbRenderer.toneMappingExposure = 1.15;
+
+      thumbScene = new THREE.Scene();
+      const hemi = new THREE.HemisphereLight(0xfffaf0, 0x6b7280, 1.1);
+      thumbScene.add(hemi);
+      const dir = new THREE.DirectionalLight(0xfff5e0, 1.5);
+      dir.position.set(4, 7, 5);
+      thumbScene.add(dir);
+
+      thumbCamera = new THREE.PerspectiveCamera(34, 1, 0.1, 50);
+    } catch {
+      return null;
+    }
+  }
+  return { renderer: thumbRenderer, scene: thumbScene!, camera: thumbCamera! };
+}
+
+export function getToolThumbnail3D(kind: BuildableKind | 'path'): string | null {
+  const cached = thumbCache.get(kind);
+  if (cached) return cached;
+
+  const ctx = ensureThumbRenderer();
+  if (!ctx) return null;
+
+  let mesh: THREE.Object3D;
+  if (kind === 'path') {
+    const grp = new THREE.Group();
+    addPart(grp, SHARED_BOX, makeMat(0xd9d1bc, 0.8), 0, 0, 0, 1.15, 0.22, 1.15, false);
+    addPart(grp, SHARED_BOX, makeMat(0xb8ae96, 0.85), 0, -0.1, 0, 1.18, 0.08, 1.18, false);
+    mesh = grp;
+  } else {
+    const def = BUILDING_CATALOG[kind];
+    if (!def) return null;
+    const dummy: BuildingInstance = {
+      id: `thumb_${kind}`,
+      kind,
+      x: 0,
+      y: 0,
+      width: def.width,
+      height: def.height,
+      rotation: 0,
+      level: 1,
+      price: def.defaultPrice,
+      totalRevenue: 0,
+      dailyRevenue: 0,
+      totalUses: 0,
+      currentRiders: [],
+      queue: [],
+      cycleTimer: 0,
+      animPhase: 0.4,
+      builtAt: 0,
+      connected: true,
+      quality: def.baseQuality,
+      condition: 100,
+      broken: false,
+      stock: def.maxStock,
+      maxStock: def.maxStock,
+    };
+    mesh = buildBuildingMesh3D(dummy, false);
+  }
+
+  ctx.scene.add(mesh);
+
+  const box = new THREE.Box3().setFromObject(mesh);
+  const center = new THREE.Vector3();
+  const size = new THREE.Vector3();
+  box.getCenter(center);
+  box.getSize(size);
+
+  const maxDim = Math.max(size.x, size.y, size.z, 0.8);
+  const fovRad = (ctx.camera.fov * Math.PI) / 180;
+  const dist = (maxDim * 0.82) / Math.tan(fovRad / 2);
+
+  ctx.camera.position.set(
+    center.x + dist * 0.72,
+    center.y + dist * 0.56,
+    center.z + dist * 0.72
+  );
+  ctx.camera.lookAt(center.x, center.y, center.z);
+  ctx.renderer.render(ctx.scene, ctx.camera);
+
+  const dataUrl = ctx.renderer.domElement.toDataURL('image/png');
+  ctx.scene.remove(mesh);
+  thumbCache.set(kind, dataUrl);
+  return dataUrl;
 }

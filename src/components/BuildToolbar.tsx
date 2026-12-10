@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp, Hammer, Lock, MousePointer2, Move, RotateCw, Trash2 } from 'lucide-react';
 import {
   ALL_RIDE_KINDS,
@@ -8,6 +8,7 @@ import {
   PATH_COST,
   PATH_STYLES_CATALOG,
 } from '../game/catalog';
+import { getToolThumbnail3D } from '../game/renderer3d';
 import {
   BuildableKind,
   BuildingRotation,
@@ -35,13 +36,26 @@ interface BuildToolbarProps {
 }
 
 const ToolGlyph: React.FC<{ kind: ToolId }> = ({ kind }) => {
+  const thumb = useMemo(() => {
+    if (kind === 'select' || kind === 'move' || kind === 'demolish') return null;
+    return getToolThumbnail3D(kind);
+  }, [kind]);
+
+  if (kind === 'select') return <MousePointer2 className="w-5 h-5 text-[#2B2A27]" />;
+  if (kind === 'move') return <Move className="w-5 h-5 text-[#2563EB]" />;
+  if (kind === 'demolish') return <Trash2 className="w-5 h-5 text-[#DC2626]" />;
+  if (thumb) {
+    return (
+      <img
+        src={thumb}
+        alt=""
+        draggable={false}
+        className="w-7 h-7 object-contain drop-shadow-[0_1px_1px_rgba(0,0,0,0.18)] pointer-events-none"
+      />
+    );
+  }
+
   switch (kind) {
-    case 'select':
-      return <MousePointer2 className="w-5 h-5 text-[#2B2A27]" />;
-    case 'move':
-      return <Move className="w-5 h-5 text-[#2563EB]" />;
-    case 'demolish':
-      return <Trash2 className="w-5 h-5 text-[#DC2626]" />;
     case 'path':
       return (
         <svg viewBox="0 0 24 24" className="w-5 h-5" aria-hidden="true">
@@ -607,7 +621,7 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
 
         {activeTool === 'path' && (
           <div className="park-panel rounded-xl landscape-short:rounded-lg p-1 landscape-short:p-0.5 flex items-center gap-1 landscape-short:gap-0.5 shrink-0">
-            {(['stone', 'brick', 'wood'] as PathStyle[]).map((styleId) => {
+            {(['stone', 'brick', 'wood', 'bridge'] as PathStyle[]).map((styleId) => {
               const info = PATH_STYLES_CATALOG[styleId];
               const selected = pathStyle === styleId;
               return (

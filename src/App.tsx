@@ -158,7 +158,9 @@ export default function App() {
   } | null>(null);
 
   const [screen, setScreen] = useState<GameScreen>('TITLE_MENU');
-  const [view3D, setView3D] = useState(true);
+  const view3D = true;
+  const [followingVisitorId, setFollowingVisitorId] = useState<string | null>(null);
+  const followingVisitorIdRef = useRef<string | null>(null);
   const [activeTool, setActiveTool] = useState<ToolId>('select');
   const [activeCategory, setActiveCategory] = useState<ToolbarCategory>('ride');
   const [movingBuildingId, setMovingBuildingId] = useState<string | null>(null);
@@ -735,6 +737,28 @@ export default function App() {
     }
   }, [centerCamera, flashSaveFeedback, refreshSlots, syncHud]);
 
+  const handleToggleFollowVisitor = useCallback(
+    (visitorId: string) => {
+      if (followingVisitorIdRef.current === visitorId) {
+        followingVisitorIdRef.current = null;
+        setFollowingVisitorId(null);
+        camera3dRef.current.pitch = 0.78;
+        camera3dRef.current.distance = 18;
+      } else {
+        followingVisitorIdRef.current = visitorId;
+        setFollowingVisitorId(visitorId);
+        camera3dRef.current.pitch = 0.28;
+        camera3dRef.current.distance = 3.8;
+        if (simRef.current) {
+          simRef.current.selection = null;
+          syncHud();
+        }
+      }
+      sound.playClick();
+    },
+    [syncHud]
+  );
+
   const handleBuyPlot = useCallback(
     (plotId: string) => {
       if (simRef.current!.buyPlot(plotId)) {
@@ -1209,7 +1233,7 @@ export default function App() {
               // X rotates construction or cycles path style when Path tool is active
               if (gp.justPressed(GP_BTN.X)) {
                 if (toolRef.current === 'path') {
-                  const styles: PathStyle[] = ['stone', 'brick', 'wood'];
+                  const styles: PathStyle[] = ['stone', 'brick', 'wood', 'bridge'];
                   const nextStyle = styles[(styles.indexOf(pathStyleRef.current) + 1) % styles.length];
                   actions.handleSelectPathStyle(nextStyle);
                 } else {
@@ -1292,6 +1316,10 @@ export default function App() {
         if (keys.has('KeyA') || keys.has('ArrowLeft')) dx -= 1;
         if (keys.has('KeyD') || keys.has('ArrowRight')) dx += 1;
         if (dx !== 0 || dy !== 0) {
+          if (followingVisitorIdRef.current) {
+            followingVisitorIdRef.current = null;
+            setFollowingVisitorId(null);
+          }
           const len = Math.hypot(dx, dy);
           if (view3DRef.current) {
             panCamera3D(
@@ -1310,6 +1338,22 @@ export default function App() {
         }
 
         sim.step(dt);
+
+        if (followingVisitorIdRef.current) {
+          const targetVisitor = sim.visitors.find(
+            (v) => v.id === followingVisitorIdRef.current
+          );
+          if (!targetVisitor) {
+            followingVisitorIdRef.current = null;
+            setFollowingVisitorId(null);
+          } else {
+            const lerp = Math.min(1, dt * 8);
+            camera3dRef.current.targetX +=
+              (targetVisitor.x - camera3dRef.current.targetX) * lerp;
+            camera3dRef.current.targetZ +=
+              (targetVisitor.y - camera3dRef.current.targetZ) * lerp;
+          }
+        }
 
         hudAccum += dt;
         if (hudAccum >= 0.22) {
@@ -1380,6 +1424,8 @@ export default function App() {
         if (mode === 'PAUSED') {
           setScreenMode('PLAYING');
           sound.playClick();
+        } else if (followingVisitorIdRef.current) {
+          handleToggleFollowVisitor(followingVisitorIdRef.current);
         } else if (movingBuildingIdRef.current) {
           cancelMoving();
         } else if (toolRef.current !== 'select') {
@@ -2443,7 +2489,27 @@ export default function App() {
             onDemolishBuilding={handleDemolishSelected}
             onFireStaff={handleFireStaff}
             onBuyPlot={handleBuyPlot}
+            followingVisitorId={followingVisitorId}
+            onToggleFollowVisitor={handleToggleFollowVisitor}
           />
+
+          {followingVisitorId && screen === 'PLAYING' && (
+            <div className="fixed top-[max(3.75rem,calc(env(safe-area-inset-top)+3.25rem))] left-1/2 -translate-x-1/2 z-30 pointer-events-auto">
+              <div className="park-panel rounded-xl px-3 py-1.5 flex items-center gap-2.5 border-2 border-[#2563EB] bg-[#EFF6FF]">
+                <span className="text-xs font-bold text-[#1E3A8A]">
+                  Passeando com{' '}
+                  {simRef.current!.visitors.find((v) => v.id === followingVisitorId)?.name ?? 'Visitante'}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleToggleFollowVisitor(followingVisitorId)}
+                  className="park-btn h-7 px-2.5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[11px] font-bold cursor-pointer"
+                >
+                  Sair (Esc)
+                </button>
+              </div>
+            </div>
+          )}
 
           {rightDrawer === 'finance' && !hasInspectorOpen && (
             <FinancePanel
@@ -2534,23 +2600,6 @@ export default function App() {
                 className="park-btn h-9 w-9 landscape-short:h-7 landscape-short:w-7 rounded-lg landscape-short:rounded-md hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
               >
                 <Minus className="w-4 h-4 landscape-short:w-3.5 landscape-short:h-3.5" />
-              </button>
-              <div className="h-px bg-[#E3DBC9] mx-1 landscape-short:mx-0.5" aria-hidden="true" />
-              <button
-                type="button"
-                onClick={() => {
-                  setView3D((v) => !v);
-                  sound.playClick();
-                }}
-                title={view3D ? 'Alternar para modo 2D clássico' : 'Alternar para mapa 3D'}
-                aria-label="Alternar modo 3D/2D"
-                className={`park-btn h-8 w-9 landscape-short:h-6 landscape-short:w-7 rounded-lg landscape-short:rounded-md text-[10px] font-extrabold inline-flex items-center justify-center cursor-pointer ${
-                  view3D
-                    ? 'bg-[#2563EB] text-white'
-                    : 'bg-[#EFE9DA] text-[#2B2A27] hover:bg-[#E5DEC9]'
-                }`}
-              >
-                {view3D ? '3D' : '2D'}
               </button>
               <button
                 type="button"

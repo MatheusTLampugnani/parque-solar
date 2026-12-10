@@ -765,7 +765,9 @@ export class ParkSimulation {
         const k = tileKey(p.x, p.y);
         this.paths.add(k);
         const st: PathStyle =
-          p.style === 'brick' || p.style === 'wood' ? p.style : 'stone';
+          p.style === 'brick' || p.style === 'wood' || p.style === 'bridge'
+            ? p.style
+            : 'stone';
         this.pathStyles.set(k, st);
       }
     }

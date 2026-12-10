@@ -58,6 +58,14 @@ export const PATH_STYLES_CATALOG: Record<
     right: '#986C40',
     detail: 'rgba(92, 56, 22, 0.28)',
   },
+  bridge: {
+    id: 'bridge',
+    label: 'Passarela',
+    top: '#C7925B',
+    left: '#8B5A2B',
+    right: '#6E451F',
+    detail: 'rgba(56, 33, 12, 0.32)',
+  },
 };
 
 export const LAND_PLOTS: LandPlotDef[] = [

@@ -5,7 +5,7 @@ export type GameMode = 'career' | 'sandbox';
 export type CameraRotation = 0 | 1 | 2 | 3;
 export type BuildingRotation = 0 | 1 | 2 | 3;
 
-export type PathStyle = 'stone' | 'brick' | 'wood';
+export type PathStyle = 'stone' | 'brick' | 'wood' | 'bridge';
 
 export type WeatherType = 'sunny' | 'rainy';
 

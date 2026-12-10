@@ -2,6 +2,7 @@ import React from 'react';
 import {
   AlertTriangle,
   ArrowUpCircle,
+  Eye,
   MapPin,
   Minus,
   Move,
@@ -53,6 +54,8 @@ interface InspectorPanelProps {
   onDemolishBuilding: (buildingId: string) => void;
   onFireStaff: (staffId: string) => void;
   onBuyPlot: (plotId: string) => void;
+  followingVisitorId?: string | null;
+  onToggleFollowVisitor?: (visitorId: string) => void;
 }
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
@@ -69,6 +72,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onDemolishBuilding,
   onFireStaff,
   onBuyPlot,
+  followingVisitorId,
+  onToggleFollowVisitor,
 }) => {
   const building = hud.selectedBuilding;
   const visitor = hud.selectedVisitor;
@@ -98,7 +103,14 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           onDemolishBuilding={onDemolishBuilding}
         />
       )}
-      {visitor && <VisitorInspector visitor={visitor} onClose={onClose} />}
+      {visitor && (
+        <VisitorInspector
+          visitor={visitor}
+          isFollowing={followingVisitorId === visitor.id}
+          onToggleFollow={onToggleFollowVisitor ? () => onToggleFollowVisitor(visitor.id) : undefined}
+          onClose={onClose}
+        />
+      )}
       {staff && <StaffInspector staff={staff} onClose={onClose} onFireStaff={onFireStaff} />}
       {plot && (
         <PlotInspector
@@ -527,10 +539,17 @@ const BuildingInspector: React.FC<BuildingInspectorProps> = ({
 
 interface VisitorInspectorProps {
   visitor: Visitor;
+  isFollowing?: boolean;
+  onToggleFollow?: () => void;
   onClose: () => void;
 }
 
-const VisitorInspector: React.FC<VisitorInspectorProps> = ({ visitor, onClose }) => {
+const VisitorInspector: React.FC<VisitorInspectorProps> = ({
+  visitor,
+  isFollowing,
+  onToggleFollow,
+  onClose,
+}) => {
   const mood = getVisitorMood(visitor.happiness);
   const moodColor =
     mood.tone === 'great' || mood.tone === 'good'
@@ -590,6 +609,21 @@ const VisitorInspector: React.FC<VisitorInspectorProps> = ({ visitor, onClose })
         <ProgressBar label="Diversão" value={Math.round(visitor.fun)} max={100} suffix="%" />
         <ProgressBar label="Banheiro" value={Math.round(visitor.bladder)} max={100} suffix="%" />
       </div>
+
+      {onToggleFollow && (
+        <button
+          type="button"
+          onClick={onToggleFollow}
+          className={`park-btn w-full h-10 sm:h-9 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+            isFollowing
+              ? 'bg-[#DC2626] hover:bg-[#B91C1C] text-white'
+              : 'bg-[#2563EB] hover:bg-[#1D4ED8] text-white shadow-[0_2px_0_#1E40AF]'
+          }`}
+        >
+          <Eye className="w-4 h-4" />
+          <span>{isFollowing ? 'Sair do Passeio 3D' : 'Passear junto (3D)'}</span>
+        </button>
+      )}
     </div>
   );
 };
