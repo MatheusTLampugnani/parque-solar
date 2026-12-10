@@ -56,6 +56,14 @@ import {
 } from './game/iso';
 import { tileKey } from './game/pathfinding';
 import { renderPark } from './game/renderer';
+import {
+  Camera3DState,
+  createDefaultCamera3D,
+  orbitCamera3D,
+  panCamera3D,
+  ParkScene3D,
+  zoomCamera3D,
+} from './game/renderer3d';
 import { ParkSimulation } from './game/simulation';
 import {
   deleteSlotData,
@@ -99,12 +107,16 @@ function createDefaultCamera(rotation: CameraRotation = 0): CameraState {
 
 export default function App() {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const canvas3dRef = useRef<HTMLCanvasElement | null>(null);
+  const scene3dRef = useRef<ParkScene3D | null>(null);
   const simRef = useRef<ParkSimulation | null>(null);
   if (!simRef.current) {
     simRef.current = new ParkSimulation();
   }
 
   const cameraRef = useRef<CameraState>(createDefaultCamera(0));
+  const camera3dRef = useRef<Camera3DState>(createDefaultCamera3D());
+  const view3DRef = useRef(true);
   const screenRef = useRef<GameScreen>('TITLE_MENU');
   const toolRef = useRef<ToolId>('select');
   const categoryRef = useRef<ToolbarCategory>('ride');
@@ -122,7 +134,7 @@ export default function App() {
     lastX: number;
     lastY: number;
     dragged: boolean;
-    mode: 'none' | 'pan' | 'paint' | 'place' | 'move_drag';
+    mode: 'none' | 'pan' | 'orbit' | 'paint' | 'place' | 'move_drag';
     lastPaintedKey: string;
   }>({
     isDown: false,
@@ -146,6 +158,7 @@ export default function App() {
   } | null>(null);
 
   const [screen, setScreen] = useState<GameScreen>('TITLE_MENU');
+  const [view3D, setView3D] = useState(true);
   const [activeTool, setActiveTool] = useState<ToolId>('select');
   const [activeCategory, setActiveCategory] = useState<ToolbarCategory>('ride');
   const [movingBuildingId, setMovingBuildingId] = useState<string | null>(null);
@@ -459,9 +472,21 @@ export default function App() {
       zoom: isShortLandscape ? 0.78 : isSmall ? 0.92 : 1.08,
       rotation: rot,
     };
+    const next3d = createDefaultCamera3D();
+    if (!resetRotation) {
+      next3d.yaw = camera3dRef.current.yaw;
+      next3d.pitch = camera3dRef.current.pitch;
+    }
+    next3d.distance = isShortLandscape ? 24 : isSmall ? 23 : 20;
+    camera3dRef.current = next3d;
   }, []);
 
   const rotateTerrain = useCallback((delta: 1 | -1) => {
+    if (view3DRef.current) {
+      orbitCamera3D(camera3dRef.current, delta * (Math.PI / 4), 0);
+      sound.playClick();
+      return;
+    }
     const cam = cameraRef.current;
     const w = window.innerWidth;
     const h = window.innerHeight;
@@ -749,9 +774,25 @@ export default function App() {
   }, [refreshSlots, setScreenMode, syncHud]);
 
   const adjustZoom = useCallback((delta: number) => {
+    if (view3DRef.current) {
+      zoomCamera3D(camera3dRef.current, -delta * 16);
+      return;
+    }
     const cam = cameraRef.current;
     cam.zoom = Math.max(0.55, Math.min(2.1, cam.zoom + delta));
   }, []);
+
+  useEffect(() => {
+    view3DRef.current = view3D;
+    if (!view3D || !canvas3dRef.current) return;
+    const scene3d = new ParkScene3D(canvas3dRef.current);
+    scene3dRef.current = scene3d;
+    scene3d.resize(window.innerWidth, window.innerHeight);
+    return () => {
+      scene3d.dispose();
+      scene3dRef.current = null;
+    };
+  }, [view3D]);
 
   // Always-fresh action bridge for the 60fps Gamepad polling loop
   const gamepadActionsRef = useRef<{
@@ -957,9 +998,18 @@ export default function App() {
           } else {
             // Left Stick smoothly pans camera in gameplay (even with a side panel open)
             if (gp.lx !== 0 || gp.ly !== 0) {
-              const panSpeed = 460 / cam.zoom;
-              cam.x = Math.max(-1200, Math.min(1200, cam.x + gp.lx * panSpeed * dt));
-              cam.y = Math.max(-450, Math.min(950, cam.y + gp.ly * panSpeed * dt));
+              if (view3DRef.current) {
+                panCamera3D(
+                  camera3dRef.current,
+                  -gp.lx * 460 * dt,
+                  -gp.ly * 460 * dt,
+                  0.0014
+                );
+              } else {
+                const panSpeed = 460 / cam.zoom;
+                cam.x = Math.max(-1200, Math.min(1200, cam.x + gp.lx * panSpeed * dt));
+                cam.y = Math.max(-450, Math.min(950, cam.y + gp.ly * panSpeed * dt));
+              }
             }
 
             if (gp.justPressed(GP_BTN.L3)) {
@@ -968,8 +1018,10 @@ export default function App() {
               gamepadManagerRef.current.rumble('click');
             }
 
-            // Center reticle aims directly at the isometric tile under the viewport center
-            const rect = canvas.getBoundingClientRect();
+            // Center reticle aims directly at the tile under the viewport center
+            const activeCanvas =
+              view3DRef.current && canvas3dRef.current ? canvas3dRef.current : canvas;
+            const rect = activeCanvas.getBoundingClientRect();
             const centerX = rect.left + rect.width / 2;
             const centerY = rect.top + rect.height / 2;
             if (gamepadActiveRef.current) {
@@ -1091,7 +1143,11 @@ export default function App() {
             } else {
               // Free Park Controls (no side panel open)
               if (Math.abs(gp.ry) > 0) {
-                cam.zoom = Math.max(0.55, Math.min(2.1, cam.zoom - gp.ry * 1.35 * dt));
+                if (view3DRef.current) {
+                  zoomCamera3D(camera3dRef.current, gp.ry * 18 * dt);
+                } else {
+                  cam.zoom = Math.max(0.55, Math.min(2.1, cam.zoom - gp.ry * 1.35 * dt));
+                }
               }
 
               if (gp.justPressed(GP_BTN.LB)) {
@@ -1205,19 +1261,30 @@ export default function App() {
       }
 
       if (mode === 'TITLE_MENU') {
-        cam.rotation = 0;
-        const center = gridToWorld(8.6, 9.6, 0, 0);
-        const isLandscape = window.innerWidth > window.innerHeight;
-        const isShortLandscape = isLandscape && window.innerHeight <= 540;
-        const isPortraitNarrow = !isLandscape && window.innerWidth < 900;
-        cam.zoom = isShortLandscape ? 0.74 : isPortraitNarrow ? 0.85 : 1.06;
-        const xShift = isPortraitNarrow ? 0 : isShortLandscape ? 125 : 120;
-        cam.x = center.x - xShift + Math.sin(clockSec * 0.25) * 32;
-        cam.y = center.y + Math.cos(clockSec * 0.2) * 18;
+        if (view3DRef.current) {
+          const cam3d = camera3dRef.current;
+          const isLandscape = window.innerWidth > window.innerHeight;
+          const isShortLandscape = isLandscape && window.innerHeight <= 540;
+          const isPortraitNarrow = !isLandscape && window.innerWidth < 900;
+          cam3d.targetX = isPortraitNarrow ? 8.6 : 7.0;
+          cam3d.targetZ = 9.6;
+          cam3d.pitch = 0.72;
+          cam3d.distance = isShortLandscape ? 25 : isPortraitNarrow ? 24 : 21;
+          cam3d.yaw = Math.PI * 0.25 + Math.sin(clockSec * 0.16) * 0.42;
+        } else {
+          cam.rotation = 0;
+          const center = gridToWorld(8.6, 9.6, 0, 0);
+          const isLandscape = window.innerWidth > window.innerHeight;
+          const isShortLandscape = isLandscape && window.innerHeight <= 540;
+          const isPortraitNarrow = !isLandscape && window.innerWidth < 900;
+          cam.zoom = isShortLandscape ? 0.74 : isPortraitNarrow ? 0.85 : 1.06;
+          const xShift = isPortraitNarrow ? 0 : isShortLandscape ? 125 : 120;
+          cam.x = center.x - xShift + Math.sin(clockSec * 0.25) * 32;
+          cam.y = center.y + Math.cos(clockSec * 0.2) * 18;
+        }
         sim.step(dt);
       } else if (mode === 'PLAYING') {
         const keys = heldKeysRef.current;
-        const panSpeed = 420 / cam.zoom;
         let dx = 0;
         let dy = 0;
         if (keys.has('KeyW') || keys.has('ArrowUp')) dy -= 1;
@@ -1226,10 +1293,20 @@ export default function App() {
         if (keys.has('KeyD') || keys.has('ArrowRight')) dx += 1;
         if (dx !== 0 || dy !== 0) {
           const len = Math.hypot(dx, dy);
-          cam.x += (dx / len) * panSpeed * dt;
-          cam.y += (dy / len) * panSpeed * dt;
-          cam.x = Math.max(-1200, Math.min(1200, cam.x));
-          cam.y = Math.max(-450, Math.min(950, cam.y));
+          if (view3DRef.current) {
+            panCamera3D(
+              camera3dRef.current,
+              (-dx / len) * 420 * dt,
+              (-dy / len) * 420 * dt,
+              0.0014
+            );
+          } else {
+            const panSpeed = 420 / cam.zoom;
+            cam.x += (dx / len) * panSpeed * dt;
+            cam.y += (dy / len) * panSpeed * dt;
+            cam.x = Math.max(-1200, Math.min(1200, cam.x));
+            cam.y = Math.max(-450, Math.min(950, cam.y));
+          }
         }
 
         sim.step(dt);
@@ -1241,16 +1318,29 @@ export default function App() {
         }
       }
 
-      renderPark(ctx, window.innerWidth, window.innerHeight, sim, {
-        camera: cam,
-        tool: toolRef.current,
-        hoverTile: hoverTileRef.current,
-        movingBuildingId: movingBuildingIdRef.current,
-        placementRotation: placementRotationRef.current,
-        pathStyle: pathStyleRef.current,
-        timeSec: clockSec,
-        showGamepadTileHighlight: gamepadActiveRef.current && mode === 'PLAYING',
-      });
+      if (view3DRef.current && scene3dRef.current) {
+        scene3dRef.current.resize(window.innerWidth, window.innerHeight);
+        scene3dRef.current.render(sim, {
+          camera: camera3dRef.current,
+          tool: toolRef.current,
+          hoverTile: hoverTileRef.current,
+          movingBuildingId: movingBuildingIdRef.current,
+          placementRotation: placementRotationRef.current,
+          pathStyle: pathStyleRef.current,
+          timeSec: clockSec,
+        });
+      } else {
+        renderPark(ctx, window.innerWidth, window.innerHeight, sim, {
+          camera: cam,
+          tool: toolRef.current,
+          hoverTile: hoverTileRef.current,
+          movingBuildingId: movingBuildingIdRef.current,
+          placementRotation: placementRotationRef.current,
+          pathStyle: pathStyleRef.current,
+          timeSec: clockSec,
+          showGamepadTileHighlight: gamepadActiveRef.current && mode === 'PLAYING',
+        });
+      }
 
       rafId = window.requestAnimationFrame(frame);
     };
@@ -1470,6 +1560,13 @@ export default function App() {
   ]);
 
   const pickTileFromEvent = (clientX: number, clientY: number): GridPoint | null => {
+    if (view3DRef.current && canvas3dRef.current && scene3dRef.current) {
+      const rect = canvas3dRef.current.getBoundingClientRect();
+      const tile = scene3dRef.current.pickGroundTile(clientX, clientY, rect);
+      if (!tile) return null;
+      if (!getPlotForTile(tile.x, tile.y, simRef.current?.unlockedPlots)) return null;
+      return tile;
+    }
     const canvas = canvasRef.current;
     if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
@@ -1483,9 +1580,18 @@ export default function App() {
   };
 
   const pickBuildingAtScreenPos = (clientX: number, clientY: number) => {
-    const canvas = canvasRef.current;
     const sim = simRef.current;
-    if (!canvas || !sim) return null;
+    if (!sim) return null;
+    if (view3DRef.current && canvas3dRef.current && scene3dRef.current) {
+      const rect = canvas3dRef.current.getBoundingClientRect();
+      const hit = scene3dRef.current.pickAtScreen(clientX, clientY, rect, sim);
+      if (hit?.type === 'building') {
+        return sim.buildings.find((b) => b.id === hit.id) ?? null;
+      }
+      return null;
+    }
+    const canvas = canvasRef.current;
+    if (!canvas) return null;
     const rect = canvas.getBoundingClientRect();
     const sx = clientX - rect.left;
     const sy = clientY - rect.top;
@@ -1499,6 +1605,7 @@ export default function App() {
         rectDepth(a.x, a.y, a.width, a.height, cam.rotation)
     );
 
+    // Pass 1: tight 3D hit (2px) so adjacent buildings never steal direct clicks
     for (const b of sorted) {
       if (
         isPointInIsoBox(
@@ -1509,7 +1616,28 @@ export default function App() {
           b.width,
           b.height,
           getBuildingVisualHeight(b.kind),
-          cam.rotation
+          cam.rotation,
+          2
+        )
+      ) {
+        return b;
+      }
+    }
+
+    // Pass 2: zoom-compensated generous hit for edges & small 1x1 props on touch
+    const generousPad = Math.max(7, Math.min(15, 8 / cam.zoom));
+    for (const b of sorted) {
+      if (
+        isPointInIsoBox(
+          wx,
+          wy,
+          b.x,
+          b.y,
+          b.width,
+          b.height,
+          getBuildingVisualHeight(b.kind),
+          cam.rotation,
+          generousPad
         )
       ) {
         return b;
@@ -1586,8 +1714,59 @@ export default function App() {
   };
 
   const selectAtScreenPos = (clientX: number, clientY: number): boolean => {
-    const canvas = canvasRef.current;
     const sim = simRef.current!;
+    if (view3DRef.current && canvas3dRef.current && scene3dRef.current) {
+      const rect = canvas3dRef.current.getBoundingClientRect();
+      const hit = scene3dRef.current.pickAtScreen(clientX, clientY, rect, sim);
+      if (hit?.type === 'staff') {
+        setRightDrawer('none');
+        sim.selection = { type: 'staff', id: hit.id };
+        sound.playClick();
+        syncHud();
+        return true;
+      }
+      if (hit?.type === 'visitor') {
+        setRightDrawer('none');
+        sim.selection = { type: 'visitor', id: hit.id };
+        sound.playClick();
+        syncHud();
+        return true;
+      }
+      if (hit?.type === 'building') {
+        setRightDrawer('none');
+        sim.selection = { type: 'building', id: hit.id };
+        sound.playClick();
+        syncHud();
+        return true;
+      }
+      if (hit?.type === 'litter') {
+        sim.cleanLitterAt(hit.x, hit.y);
+        syncHud();
+        return true;
+      }
+      if (hit?.type === 'ground') {
+        if (sim.litter.has(tileKey(hit.tile.x, hit.tile.y))) {
+          sim.cleanLitterAt(hit.tile.x, hit.tile.y);
+          syncHud();
+          return true;
+        }
+        if (!sim.isTileUnlocked(hit.tile.x, hit.tile.y)) {
+          const plot = getPlotForTile(hit.tile.x, hit.tile.y, sim.unlockedPlots);
+          if (plot) {
+            setRightDrawer('none');
+            sim.selection = { type: 'plot', id: plot.id };
+            sound.playClick();
+            syncHud();
+            return true;
+          }
+        }
+      }
+      sim.selection = null;
+      syncHud();
+      return false;
+    }
+
+    const canvas = canvasRef.current;
     if (!canvas) return false;
     const rect = canvas.getBoundingClientRect();
     const sx = clientX - rect.left;
@@ -1600,9 +1779,9 @@ export default function App() {
 
     // 1. Check staff members first so they're easy to inspect
     let closestStaffId: string | null = null;
-    let closestStaffDist = 17;
+    let closestStaffDist = Math.max(20, Math.min(32, 22 / cam.zoom));
     for (const s of sim.staff) {
-      const p = gridToWorld(s.x, s.y, 10, cam.rotation);
+      const p = gridToWorld(s.x, s.y, 11, cam.rotation);
       const d = Math.hypot(wx - p.x, wy - p.y);
       if (d < closestStaffDist) {
         closestStaffDist = d;
@@ -1619,10 +1798,10 @@ export default function App() {
 
     // 2. Check walking/queuing visitors
     let closestVisitorId: string | null = null;
-    let closestDist = 16;
+    let closestDist = Math.max(19, Math.min(30, 20 / cam.zoom));
     for (const v of sim.visitors) {
       if (v.state === 'USING_BUILDING') continue;
-      const p = gridToWorld(v.x, v.y, 10, cam.rotation);
+      const p = gridToWorld(v.x, v.y, 11, cam.rotation);
       const d = Math.hypot(wx - p.x, wy - p.y);
       if (d < closestDist) {
         closestDist = d;
@@ -1650,13 +1829,31 @@ export default function App() {
     }
 
     const tile = pickTileFromEvent(clientX, clientY);
-    if (tile) {
-      if (sim.litter.has(tileKey(tile.x, tile.y))) {
-        sim.cleanLitterAt(tile.x, tile.y);
-        syncHud();
-        return true;
-      }
+    if (tile && sim.litter.has(tileKey(tile.x, tile.y))) {
+      sim.cleanLitterAt(tile.x, tile.y);
+      syncHud();
+      return true;
+    }
 
+    // Generous litter hit check for near-misses on paths
+    let closestLitter: { x: number; y: number } | null = null;
+    let closestLitterDist = Math.max(18, Math.min(28, 19 / cam.zoom));
+    sim.litter.forEach((_count, key) => {
+      const [lx, ly] = key.split(',').map(Number);
+      const lp = gridToWorld(lx + 0.5, ly + 0.5, 4, cam.rotation);
+      const d = Math.hypot(wx - lp.x, wy - lp.y);
+      if (d < closestLitterDist) {
+        closestLitterDist = d;
+        closestLitter = { x: lx, y: ly };
+      }
+    });
+    if (closestLitter) {
+      sim.cleanLitterAt((closestLitter as { x: number; y: number }).x, (closestLitter as { x: number; y: number }).y);
+      syncHud();
+      return true;
+    }
+
+    if (tile) {
       if (!sim.isTileUnlocked(tile.x, tile.y)) {
         const plot = getPlotForTile(tile.x, tile.y);
         if (plot) {
@@ -1729,7 +1926,7 @@ export default function App() {
     p.lastPaintedKey = '';
 
     if (e.button === 1 || e.button === 2) {
-      p.mode = 'pan';
+      p.mode = view3DRef.current ? 'orbit' : 'pan';
       return;
     }
 
@@ -1737,6 +1934,16 @@ export default function App() {
       p.mode = 'pan';
     } else if (toolRef.current === 'path' || toolRef.current === 'demolish') {
       p.mode = 'paint';
+      if (toolRef.current === 'demolish') {
+        const picked = pickBuildingAtScreenPos(e.clientX, e.clientY);
+        if (picked && picked.kind !== 'entrance') {
+          if (simRef.current?.demolishBuildingById(picked.id)) {
+            p.lastPaintedKey = `${picked.x},${picked.y}`;
+            syncHud();
+            return;
+          }
+        }
+      }
       const tile = pickTileFromEvent(e.clientX, e.clientY);
       if (tile) applyToolAt(tile, false);
     } else if (toolRef.current === 'move') {
@@ -1778,21 +1985,36 @@ export default function App() {
       const centerX = (pts[0].x + pts[1].x) / 2;
       const centerY = (pts[0].y + pts[1].y) / 2;
       const angle = Math.atan2(pts[1].y - pts[0].y, pts[1].x - pts[0].x);
-      const cam = cameraRef.current;
+      const dx = centerX - pinchRef.current.centerX;
+      const dy = centerY - pinchRef.current.centerY;
 
+      let deltaAngle = angle - pinchRef.current.angle;
+      if (deltaAngle > Math.PI) deltaAngle -= Math.PI * 2;
+      if (deltaAngle < -Math.PI) deltaAngle += Math.PI * 2;
+
+      if (view3DRef.current) {
+        if (pinchRef.current.dist > 4) {
+          const scale = pinchRef.current.dist / Math.max(4, dist);
+          camera3dRef.current.distance = Math.max(
+            6.5,
+            Math.min(42, camera3dRef.current.distance * scale)
+          );
+        }
+        orbitCamera3D(camera3dRef.current, -deltaAngle, dy * 0.005);
+        pinchRef.current = { dist, centerX, centerY, angle, accumAngle: 0 };
+        hoverTileRef.current = null;
+        return;
+      }
+
+      const cam = cameraRef.current;
       if (pinchRef.current.dist > 4) {
         const scale = dist / pinchRef.current.dist;
         cam.zoom = Math.max(0.55, Math.min(2.1, cam.zoom * scale));
       }
 
-      const dx = centerX - pinchRef.current.centerX;
-      const dy = centerY - pinchRef.current.centerY;
       cam.x = Math.max(-1200, Math.min(1200, cam.x - dx / cam.zoom));
       cam.y = Math.max(-450, Math.min(950, cam.y - dy / cam.zoom));
 
-      let deltaAngle = angle - pinchRef.current.angle;
-      if (deltaAngle > Math.PI) deltaAngle -= Math.PI * 2;
-      if (deltaAngle < -Math.PI) deltaAngle += Math.PI * 2;
       let accumAngle = pinchRef.current.accumAngle + deltaAngle;
 
       const TWIST_THRESHOLD = Math.PI / 4; // 45 degrees twist triggers a 90-degree isometric turn
@@ -1817,10 +2039,16 @@ export default function App() {
       p.dragged = true;
     }
 
-    if (p.mode === 'pan') {
-      const cam = cameraRef.current;
-      cam.x = Math.max(-1200, Math.min(1200, cam.x - dx / cam.zoom));
-      cam.y = Math.max(-450, Math.min(950, cam.y - dy / cam.zoom));
+    if (p.mode === 'orbit' && view3DRef.current) {
+      orbitCamera3D(camera3dRef.current, -dx * 0.007, dy * 0.006);
+    } else if (p.mode === 'pan') {
+      if (view3DRef.current) {
+        panCamera3D(camera3dRef.current, dx, dy);
+      } else {
+        const cam = cameraRef.current;
+        cam.x = Math.max(-1200, Math.min(1200, cam.x - dx / cam.zoom));
+        cam.y = Math.max(-450, Math.min(950, cam.y - dy / cam.zoom));
+      }
     } else if (p.mode === 'paint') {
       const tile = hoverTileRef.current;
       if (tile) applyToolAt(tile, true);
@@ -2000,9 +2228,25 @@ export default function App() {
         }}
         onWheel={handleWheel}
         onContextMenu={(e) => e.preventDefault()}
-        className="park-canvas block w-full h-full"
+        className={`park-canvas w-full h-full ${view3D ? 'hidden' : 'block'}`}
         style={{ cursor: gamepadActive ? 'none' : canvasCursor }}
       />
+      {view3D && (
+        <canvas
+          ref={canvas3dRef}
+          onPointerDown={handlePointerDown}
+          onPointerMove={handlePointerMove}
+          onPointerUp={handlePointerUp}
+          onPointerCancel={handlePointerUp}
+          onPointerLeave={() => {
+            hoverTileRef.current = null;
+          }}
+          onWheel={handleWheel}
+          onContextMenu={(e) => e.preventDefault()}
+          className="park-canvas block w-full h-full"
+          style={{ cursor: gamepadActive ? 'none' : canvasCursor }}
+        />
+      )}
 
       {/* Console-style Center Reticle (visible only while actively using a Gamepad) */}
       {gamepadActive && screen === 'PLAYING' && (
@@ -2290,6 +2534,23 @@ export default function App() {
                 className="park-btn h-9 w-9 landscape-short:h-7 landscape-short:w-7 rounded-lg landscape-short:rounded-md hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
               >
                 <Minus className="w-4 h-4 landscape-short:w-3.5 landscape-short:h-3.5" />
+              </button>
+              <div className="h-px bg-[#E3DBC9] mx-1 landscape-short:mx-0.5" aria-hidden="true" />
+              <button
+                type="button"
+                onClick={() => {
+                  setView3D((v) => !v);
+                  sound.playClick();
+                }}
+                title={view3D ? 'Alternar para modo 2D clássico' : 'Alternar para mapa 3D'}
+                aria-label="Alternar modo 3D/2D"
+                className={`park-btn h-8 w-9 landscape-short:h-6 landscape-short:w-7 rounded-lg landscape-short:rounded-md text-[10px] font-extrabold inline-flex items-center justify-center cursor-pointer ${
+                  view3D
+                    ? 'bg-[#2563EB] text-white'
+                    : 'bg-[#EFE9DA] text-[#2B2A27] hover:bg-[#E5DEC9]'
+                }`}
+              >
+                {view3D ? '3D' : '2D'}
               </button>
               <button
                 type="button"
