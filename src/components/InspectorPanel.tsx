@@ -56,6 +56,8 @@ interface InspectorPanelProps {
   onBuyPlot: (plotId: string) => void;
   followingVisitorId?: string | null;
   onToggleFollowVisitor?: (visitorId: string) => void;
+  ridingBuildingId?: string | null;
+  onToggleRideCamera?: (buildingId: string) => void;
 }
 
 export const InspectorPanel: React.FC<InspectorPanelProps> = ({
@@ -74,6 +76,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
   onBuyPlot,
   followingVisitorId,
   onToggleFollowVisitor,
+  ridingBuildingId,
+  onToggleRideCamera,
 }) => {
   const building = hud.selectedBuilding;
   const visitor = hud.selectedVisitor;
@@ -101,6 +105,8 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
           onRotateBuilding={onRotateBuilding}
           onStartMoveBuilding={onStartMoveBuilding}
           onDemolishBuilding={onDemolishBuilding}
+          isRidingCamera={ridingBuildingId === building.id}
+          onToggleRideCamera={onToggleRideCamera}
         />
       )}
       {visitor && (
@@ -138,6 +144,8 @@ interface BuildingInspectorProps {
   onRotateBuilding: (buildingId: string) => void;
   onStartMoveBuilding: (buildingId: string) => void;
   onDemolishBuilding: (buildingId: string) => void;
+  isRidingCamera?: boolean;
+  onToggleRideCamera?: (buildingId: string) => void;
 }
 
 const BuildingInspector: React.FC<BuildingInspectorProps> = ({
@@ -152,6 +160,8 @@ const BuildingInspector: React.FC<BuildingInspectorProps> = ({
   onRotateBuilding,
   onStartMoveBuilding,
   onDemolishBuilding,
+  isRidingCamera,
+  onToggleRideCamera,
 }) => {
   const isEntrance = building.kind === 'entrance';
   const def = building.kind === 'entrance' ? null : BUILDING_CATALOG[building.kind];
@@ -464,6 +474,22 @@ const BuildingInspector: React.FC<BuildingInspectorProps> = ({
             </>
           )}
         </div>
+      )}
+
+      {/* Ride 3D First-Person Camera */}
+      {isRide && building.connected && !building.broken && onToggleRideCamera && (
+        <button
+          type="button"
+          onClick={() => onToggleRideCamera(building.id)}
+          className={`park-btn w-full h-10 sm:h-9 rounded-xl font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer border ${
+            isRidingCamera
+              ? 'bg-[#DC2626] text-white border-[#B91C1C]'
+              : 'bg-[#EFF6FF] hover:bg-[#DBEAFE] text-[#1D4ED8] border-[#BFDBFE]'
+          }`}
+        >
+          <Eye className="w-3.5 h-3.5" />
+          {isRidingCamera ? 'Sair da Câmera no Brinquedo' : 'Andar no Brinquedo (3D)'}
+        </button>
       )}
 
       {/* Park Rating Breakdown when viewing Entrance */}

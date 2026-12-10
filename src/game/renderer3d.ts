@@ -35,6 +35,7 @@ export interface Render3DOptions {
   placementRotation: BuildingRotation;
   pathStyle: PathStyle;
   timeSec: number;
+  rideCameraBuildingId?: string | null;
 }
 
 export type Pick3DResult =
@@ -1004,8 +1005,17 @@ export class ParkScene3D {
   private badgeSpriteMats = new Map<string, THREE.SpriteMaterial>();
   private nightLights: THREE.PointLight[] = [];
   private rainLines: THREE.LineSegments | null = null;
+  private snowPoints: THREE.Points | null = null;
   private starPoints: THREE.Points | null = null;
   private cloudsGroup = new THREE.Group();
+  private fireworkBursts: Array<{
+    mesh: THREE.Mesh;
+    vx: number;
+    vy: number;
+    vz: number;
+    age: number;
+    life: number;
+  }> = [];
   private readonly tmpMatrix = new THREE.Matrix4();
 
   private lastPlotSig = '';
@@ -1057,6 +1067,7 @@ export class ParkScene3D {
     this.initEnvironmentBackdrop();
     this.initNightLights();
     this.initRain();
+    this.initSnow();
     this.initSkyDecor();
 
     this.selectionRing = new THREE.Mesh(
@@ -1156,6 +1167,57 @@ export class ParkScene3D {
     this.fxGroup.add(this.rainLines);
   }
 
+  private initSnow(): void {
+    const count = 220;
+    const positions = new Float32Array(count * 3);
+    for (let i = 0; i < count; i++) {
+      positions[i * 3 + 0] = (Math.random() - 0.5) * 34;
+      positions[i * 3 + 1] = Math.random() * 14 + 0.3;
+      positions[i * 3 + 2] = (Math.random() - 0.5) * 34;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.PointsMaterial({
+      color: 0xffffff,
+      size: 0.22,
+      transparent: true,
+      opacity: 0.88,
+    });
+    this.snowPoints = new THREE.Points(geo, mat);
+    this.snowPoints.visible = false;
+    this.fxGroup.add(this.snowPoints);
+  }
+
+  public triggerFireworks(cx = 9, cz = 9): void {
+    const palette = [0xfacc15, 0xec4899, 0x38bdf8, 0x22c55e, 0xf97316];
+    for (let b = 0; b < 3; b++) {
+      const bx = cx + (Math.random() - 0.5) * 8;
+      const by = 6.5 + Math.random() * 3.5;
+      const bz = cz + (Math.random() - 0.5) * 8;
+      const color = palette[b % palette.length];
+      for (let i = 0; i < 12; i++) {
+        const theta = (i / 12) * Math.PI * 2;
+        const phi = (Math.random() - 0.3) * 1.4;
+        const spd = 2.8 + Math.random() * 2.2;
+        const mesh = new THREE.Mesh(
+          SHARED_SPHERE,
+          new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 })
+        );
+        mesh.position.set(bx, by, bz);
+        mesh.scale.setScalar(0.18);
+        this.fxGroup.add(mesh);
+        this.fireworkBursts.push({
+          mesh,
+          vx: Math.cos(theta) * Math.cos(phi) * spd,
+          vy: Math.sin(phi) * spd + 1.2,
+          vz: Math.sin(theta) * Math.cos(phi) * spd,
+          age: 0,
+          life: 1.1 + Math.random() * 0.45,
+        });
+      }
+    }
+  }
+
   private getBadgeSpriteMaterial(
     key: string,
     text: string,
@@ -1233,6 +1295,72 @@ export class ParkScene3D {
     this.camera.lookAt(cam.targetX, 0.35, cam.targetZ);
   }
 
+  private applyRideCamera(b: BuildingInstance, timeSec: number): void {
+    const cx = b.x + b.width * 0.5;
+    const cz = b.y + b.height * 0.5;
+    const phase = b.animPhase || timeSec;
+
+    if (b.kind === 'roller_coaster' || b.kind === 'mega_looping') {
+      const meshEntry = this.buildingMeshes.get(b.id);
+      const coasterCurve = meshEntry?.group.getObjectByName('')
+        ? undefined
+        : (meshEntry?.group.children[0]?.userData.coasterCurve as THREE.CatmullRomCurve3 | undefined);
+      if (coasterCurve) {
+        const t = ((phase * 0.14) % 1 + 1) % 1;
+        const tNext = (t + 0.03) % 1;
+        const pt = coasterCurve.getPointAt(t);
+        const nextPt = coasterCurve.getPointAt(tNext);
+        const rotY = -((b.rotation ?? 0) * Math.PI) / 2;
+        const cos = Math.cos(rotY);
+        const sin = Math.sin(rotY);
+        const px = cx + pt.x * cos - pt.z * sin;
+        const pz = cz + pt.x * sin + pt.z * cos;
+        const nx = cx + nextPt.x * cos - nextPt.z * sin;
+        const nz = cz + nextPt.x * sin + nextPt.z * cos;
+        this.camera.position.set(px, pt.y + 0.35, pz);
+        this.camera.lookAt(nx, nextPt.y + 0.25, nz);
+        return;
+      }
+    }
+
+    if (b.kind === 'ferris_wheel') {
+      const ang = phase * 0.7;
+      const r = 1.15;
+      const cabinY = 1.65 + Math.sin(ang) * r;
+      const cabinZ = cz + Math.cos(ang) * r;
+      this.camera.position.set(cx + 0.35, cabinY, cabinZ);
+      this.camera.lookAt(cx - 2.5, Math.max(0.5, cabinY - 0.6), cz + 2.5);
+      return;
+    }
+
+    if (b.kind === 'drop_tower' || b.kind === 'panoramic_tower') {
+      const h =
+        b.kind === 'drop_tower'
+          ? 0.5 + Math.pow(Math.abs(Math.sin(phase * 0.9)), 0.5) * 3.1
+          : 0.65 + (0.5 + 0.5 * Math.sin(phase * 0.45)) * 2.45;
+      const ang = phase * 0.5;
+      this.camera.position.set(cx + Math.cos(ang) * 0.55, h, cz + Math.sin(ang) * 0.55);
+      this.camera.lookAt(cx + Math.cos(ang) * 6, Math.max(0.3, h - 0.8), cz + Math.sin(ang) * 6);
+      return;
+    }
+
+    if (b.kind === 'viking_ship') {
+      const swing = Math.sin(phase * 1.6) * 0.65;
+      const r = 1.35;
+      const px = cx + Math.sin(swing) * r;
+      const py = 1.65 - Math.cos(swing) * r;
+      this.camera.position.set(px, py + 0.2, cz);
+      this.camera.lookAt(cx + Math.sin(swing + 0.3) * 3.5, py + 0.4, cz);
+      return;
+    }
+
+    // Orbit close-up for carousel, teacups, wave_swinger, kamikaze, etc.
+    const orbitAng = timeSec * 0.55;
+    const rad = Math.max(b.width, b.height) * 0.85 + 1.1;
+    this.camera.position.set(cx + Math.cos(orbitAng) * rad, 1.55, cz + Math.sin(orbitAng) * rad);
+    this.camera.lookAt(cx, 0.75, cz);
+  }
+
   private initSkyDecor(): void {
     // Twinkling starfield for night time
     const starCount = 160;
@@ -1266,13 +1394,14 @@ export class ParkScene3D {
   private updateAtmosphere(sim: ParkSimulation, timeSec = 0): boolean {
     const frac = sim.getDayFraction();
     const isRain = sim.weather === 'rainy';
-    const dayColor = new THREE.Color(isRain ? 0x7b96ad : 0x8fd3f4);
+    const isSnow = sim.weather === 'snowy';
+    const dayColor = new THREE.Color(isRain ? 0x7b96ad : isSnow ? 0xcbe3f5 : 0x8fd3f4);
     const sunsetColor = new THREE.Color(0xe89c78);
     const nightColor = new THREE.Color(0x1b2544);
     const sky = dayColor.clone();
 
-    let sunIntensity = isRain ? 0.92 : 1.5;
-    let hemiIntensity = isRain ? 0.8 : 0.95;
+    let sunIntensity = isRain ? 0.92 : isSnow ? 1.25 : 1.5;
+    let hemiIntensity = isRain ? 0.8 : isSnow ? 1.05 : 0.95;
     let nightFactor = 0;
 
     if (frac >= 0.8) {
@@ -2041,6 +2170,49 @@ export class ParkScene3D {
     pos.needsUpdate = true;
   }
 
+  private syncSnow(sim: ParkSimulation, cam: Camera3DState): void {
+    if (!this.snowPoints) return;
+    const isSnow = sim.weather === 'snowy';
+    this.snowPoints.visible = isSnow;
+    if (!isSnow) return;
+
+    this.snowPoints.position.set(cam.targetX, 0, cam.targetZ);
+    const pos = this.snowPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
+    const arr = pos.array as Float32Array;
+    const t = performance.now() * 0.001;
+    for (let i = 0; i < arr.length; i += 3) {
+      arr[i + 1] -= 0.075;
+      arr[i + 0] += Math.sin(t + i) * 0.015;
+      arr[i + 2] += Math.cos(t * 0.8 + i) * 0.012;
+      if (arr[i + 1] < 0) {
+        arr[i + 1] = 12 + Math.random() * 4;
+        arr[i + 0] = (Math.random() - 0.5) * 34;
+        arr[i + 2] = (Math.random() - 0.5) * 34;
+      }
+    }
+    pos.needsUpdate = true;
+  }
+
+  private syncFireworks(dt: number): void {
+    for (let i = this.fireworkBursts.length - 1; i >= 0; i--) {
+      const b = this.fireworkBursts[i];
+      b.age += dt;
+      if (b.age >= b.life) {
+        this.fxGroup.remove(b.mesh);
+        (b.mesh.material as THREE.Material).dispose();
+        this.fireworkBursts.splice(i, 1);
+        continue;
+      }
+      b.mesh.position.x += b.vx * dt;
+      b.mesh.position.y += b.vy * dt;
+      b.mesh.position.z += b.vz * dt;
+      b.vy -= 3.8 * dt;
+      const ratio = 1 - b.age / b.life;
+      (b.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, ratio);
+      b.mesh.scale.setScalar(0.08 + 0.14 * ratio);
+    }
+  }
+
   private syncParticles(sim: ParkSimulation): void {
     const active = new Set<number>();
     for (let i = 0; i < sim.particles.length; i++) {
@@ -2170,7 +2342,14 @@ export class ParkScene3D {
   }
 
   public render(sim: ParkSimulation, opts: Render3DOptions): void {
-    this.applyCamera(opts.camera);
+    const rideBuilding = opts.rideCameraBuildingId
+      ? sim.buildings.find((b) => b.id === opts.rideCameraBuildingId)
+      : undefined;
+    if (rideBuilding) {
+      this.applyRideCamera(rideBuilding, opts.timeSec);
+    } else {
+      this.applyCamera(opts.camera);
+    }
     const isNight = this.updateAtmosphere(sim, opts.timeSec);
     this.syncTerrain(sim);
     this.syncPaths(sim);
@@ -2179,6 +2358,8 @@ export class ParkScene3D {
     this.syncActorsAndLitter(sim, opts.timeSec);
     this.syncNightLights(sim, isNight);
     this.syncRain(sim, opts.camera);
+    this.syncSnow(sim, opts.camera);
+    this.syncFireworks(0.016);
     this.syncParticles(sim);
     this.syncFloatingTexts(sim);
     this.syncCoverageRing(sim, opts);

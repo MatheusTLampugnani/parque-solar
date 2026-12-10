@@ -291,6 +291,16 @@ export const PARK_EVENTS_CATALOG: Record<
     title: 'Dia da Família',
     description: '+15% felicidade e +25% XP! Mantenha nota ≥ 78 e receba visitantes para bônus.',
   },
+  winter_festival: {
+    kind: 'winter_festival',
+    title: 'Festival de Inverno ❄️',
+    description: 'Neve caindo no parque! +25% vendas nas lojas. Cumpra a meta de vendas para bônus.',
+  },
+  halloween_night: {
+    kind: 'halloween_night',
+    title: 'Noite de Halloween 🎃',
+    description: 'Clima misterioso! Cumpra a meta de passeios em atrações para ganhar prêmio especial.',
+  },
 };
 
 export const PARK_LEVELS: ParkLevelDef[] = [
