@@ -4,6 +4,7 @@ import {
   getVisiblePlots,
   GRID_SIZE,
   isRideKind,
+  isSceneryKind,
   isShopKind,
 } from './catalog';
 import { ParkSimulation } from './simulation';
@@ -148,6 +149,51 @@ function addAwningStripes(
   }
 }
 
+function easeOutBack(t: number): number {
+  const c1 = 1.70158;
+  const c3 = c1 + 1;
+  return 1 + c3 * Math.pow(t - 1, 3) + c1 * Math.pow(t - 1, 2);
+}
+
+const signMatCache = new Map<string, THREE.MeshBasicMaterial>();
+function addSignPlane(
+  parent: THREE.Object3D,
+  text: string,
+  bgColor: string,
+  textColor: string,
+  x: number,
+  y: number,
+  z: number,
+  w: number,
+  h: number,
+  rotX = 0,
+  rotY = 0
+): void {
+  const key = `${text}:${bgColor}:${textColor}`;
+  let mat = signMatCache.get(key);
+  if (!mat) {
+    const c = document.createElement('canvas');
+    c.width = 192;
+    c.height = 64;
+    const g = c.getContext('2d')!;
+    g.fillStyle = bgColor;
+    g.fillRect(0, 0, c.width, c.height);
+    g.fillStyle = textColor;
+    g.font = '800 34px "Plus Jakarta Sans", sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(text, c.width / 2, c.height / 2 + 2);
+    const tex = new THREE.CanvasTexture(c);
+    tex.colorSpace = THREE.SRGBColorSpace;
+    mat = new THREE.MeshBasicMaterial({ map: tex });
+    signMatCache.set(key, mat);
+  }
+  const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+  mesh.position.set(x, y, z);
+  mesh.rotation.set(rotX, rotY, 0);
+  parent.add(mesh);
+}
+
 function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group {
   const root = new THREE.Group();
   const w = b.width;
@@ -197,10 +243,12 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
       addPart(content, SHARED_BOX, stoneMat, 0.36, 0.14, 0, 0.26, 0.2, 0.26);
       addPart(content, SHARED_BOX, pillarMat, -0.36, 0.62, 0, 0.2, 0.82, 0.2);
       addPart(content, SHARED_BOX, pillarMat, 0.36, 0.62, 0, 0.2, 0.82, 0.2);
-      // Archway + gable + golden crest
+      // Archway + gable + golden crest + ENTRADA signs
       addPart(content, SHARED_BOX, archMat, 0, 1.12, 0, 0.98, 0.24, 0.28);
       addPart(content, SHARED_CONE, archMat, 0, 1.34, 0, 0.56, 0.22, 0.3);
       addPart(content, SHARED_BOX, goldMat, 0, 1.14, 0.14, 0.64, 0.13, 0.04);
+      addSignPlane(content, 'ENTRADA', '#E54D3C', '#FFFDF7', 0, 1.13, 0.165, 0.58, 0.15);
+      addSignPlane(content, 'ENTRADA', '#E54D3C', '#FFFDF7', 0, 1.13, -0.15, 0.58, 0.15, 0, Math.PI);
       // Turnstile
       addPart(content, SHARED_CYL, metalMat, 0, 0.22, 0.08, 0.08, 0.34, 0.08);
       addPart(content, SHARED_BOX, goldMat, 0, 0.32, 0.08, 0.26, 0.04, 0.04);
@@ -485,6 +533,8 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
         w * 0.43,
         w * 0.43
       ).rotation.x = Math.PI / 2;
+      addSignPlane(content, '4D', '#0F172A', '#38BDF8', 0, 0.48, h * 0.44, 0.55, 0.22);
+      addSignPlane(content, '4D', '#0F172A', '#38BDF8', 0, 0.48, -h * 0.44, 0.55, 0.22, 0, Math.PI);
       break;
     }
 
@@ -604,6 +654,7 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
       addPart(content, SHARED_BOX, makeMat(0xf5efe2), 0, 0.38, 0, 0.78, 0.58, 0.78);
       addPart(content, SHARED_BOX, makeMat(0x2a9d8f), 0, 0.72, 0, 0.86, 0.16, 0.86);
       addPart(content, SHARED_BOX, makeMat(0x1e293b), 0, 0.28, 0.4, 0.22, 0.42, 0.04);
+      addSignPlane(content, 'WC', '#2A9D8F', '#FFFDF7', 0, 0.81, 0, 0.52, 0.24, -Math.PI / 2, 0);
       break;
     }
 
@@ -776,6 +827,7 @@ export class ParkScene3D {
   private fxGroup = new THREE.Group();
   private ghostGroup = new THREE.Group();
   private selectionRing: THREE.Mesh;
+  private coverageRing: THREE.Mesh;
 
   private buildingMeshes = new Map<string, { group: THREE.Group; sig: string }>();
   private actorMeshes = new Map<string, THREE.Group>();
@@ -843,6 +895,20 @@ export class ParkScene3D {
     this.selectionRing.position.y = 0.05;
     this.selectionRing.visible = false;
     this.scene.add(this.selectionRing);
+
+    this.coverageRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.96, 1.0, 48),
+      new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.65,
+        side: THREE.DoubleSide,
+      })
+    );
+    this.coverageRing.rotation.x = -Math.PI / 2;
+    this.coverageRing.position.y = 0.06;
+    this.coverageRing.visible = false;
+    this.scene.add(this.coverageRing);
   }
 
   private initEnvironmentBackdrop(): void {
@@ -1297,6 +1363,14 @@ export class ParkScene3D {
       }
 
       const grp = this.buildingMeshes.get(b.id)!.group;
+      const buildAge = sim.simTime - b.builtAt;
+      if (buildAge >= 0 && buildAge < 0.35) {
+        const pop = Math.max(0.25, easeOutBack(buildAge / 0.35));
+        grp.scale.set(1, pop, 1);
+      } else {
+        grp.scale.set(1, 1, 1);
+      }
+
       const content = grp.children[0];
       if (content) {
         const spin = content.getObjectByName('spin');
@@ -1364,6 +1438,28 @@ export class ParkScene3D {
       } else if (statusBadge) {
         statusBadge.visible = false;
       }
+
+      // Queue counter badge for rides with waiting guests
+      let queueBadge = grp.getObjectByName('queueBadge') as THREE.Sprite | undefined;
+      if (isRideKind(b.kind) && b.queue.length > 0 && !b.broken && b.connected) {
+        if (!queueBadge) {
+          queueBadge = new THREE.Sprite();
+          queueBadge.name = 'queueBadge';
+          queueBadge.renderOrder = 9;
+          grp.add(queueBadge);
+        }
+        queueBadge.position.set(b.width * 0.5, 1.55, b.height * 0.5);
+        queueBadge.scale.set(1.45, 0.38, 1);
+        queueBadge.material = this.getBadgeSpriteMaterial(
+          `queue_${b.queue.length}`,
+          `Fila: ${b.queue.length}`,
+          'rgba(43, 42, 39, 0.85)',
+          '#FEF3C7'
+        );
+        queueBadge.visible = true;
+      } else if (queueBadge) {
+        queueBadge.visible = false;
+      }
     }
 
     this.buildingMeshes.forEach((entry, id) => {
@@ -1380,6 +1476,24 @@ export class ParkScene3D {
         this.selectionRing.visible = true;
         this.selectionRing.position.set(sel.x + sel.width * 0.5, 0.05, sel.y + sel.height * 0.5);
         this.selectionRing.scale.set(rad, rad, 1);
+      } else {
+        this.selectionRing.visible = false;
+      }
+    } else if (sim.selection?.type === 'visitor') {
+      const vis = sim.visitors.find((v) => v.id === sim.selection?.id);
+      if (vis) {
+        this.selectionRing.visible = true;
+        this.selectionRing.position.set(vis.x, 0.05, vis.y);
+        this.selectionRing.scale.set(0.42, 0.42, 1);
+      } else {
+        this.selectionRing.visible = false;
+      }
+    } else if (sim.selection?.type === 'staff') {
+      const stf = sim.staff.find((s) => s.id === sim.selection?.id);
+      if (stf) {
+        this.selectionRing.visible = true;
+        this.selectionRing.position.set(stf.x, 0.05, stf.y);
+        this.selectionRing.scale.set(0.42, 0.42, 1);
       } else {
         this.selectionRing.visible = false;
       }
@@ -1717,6 +1831,60 @@ export class ParkScene3D {
     });
   }
 
+  private syncCoverageRing(sim: ParkSimulation, opts: Render3DOptions): void {
+    const getCoverageInfo = (
+      kind: BuildingKind
+    ): { radius: number; color: number } | null => {
+      if (kind === 'trash_bin') return { radius: 3.2, color: 0x38bdf8 };
+      if (kind === 'bench' || kind === 'picnic_table' || kind === 'food_court_umbrella') {
+        return { radius: 4.0, color: 0xf59e0b };
+      }
+      if (kind === 'lamp_post' || kind === 'park_arch') {
+        return { radius: 4.5, color: 0xfacc15 };
+      }
+      if (kind !== 'entrance' && isSceneryKind(kind)) {
+        return { radius: 4.2, color: 0x22c55e };
+      }
+      return null;
+    };
+
+    let cx = 0;
+    let cz = 0;
+    let info: { radius: number; color: number } | null = null;
+
+    if (opts.hoverTile && opts.tool !== 'select' && opts.tool !== 'demolish' && opts.tool !== 'path') {
+      if (opts.tool === 'move' && opts.movingBuildingId) {
+        const mb = sim.buildings.find((b) => b.id === opts.movingBuildingId);
+        if (mb) {
+          info = getCoverageInfo(mb.kind);
+          cx = opts.hoverTile.x + mb.width * 0.5;
+          cz = opts.hoverTile.y + mb.height * 0.5;
+        }
+      } else if (opts.tool !== 'move' && BUILDING_CATALOG[opts.tool]) {
+        const def = BUILDING_CATALOG[opts.tool];
+        info = getCoverageInfo(opts.tool);
+        cx = opts.hoverTile.x + def.width * 0.5;
+        cz = opts.hoverTile.y + def.height * 0.5;
+      }
+    } else if (sim.selection?.type === 'building') {
+      const sel = sim.buildings.find((b) => b.id === sim.selection?.id);
+      if (sel) {
+        info = getCoverageInfo(sel.kind);
+        cx = sel.x + sel.width * 0.5;
+        cz = sel.y + sel.height * 0.5;
+      }
+    }
+
+    if (info) {
+      this.coverageRing.visible = true;
+      this.coverageRing.position.set(cx, 0.06, cz);
+      this.coverageRing.scale.set(info.radius, info.radius, 1);
+      (this.coverageRing.material as THREE.MeshBasicMaterial).color.setHex(info.color);
+    } else {
+      this.coverageRing.visible = false;
+    }
+  }
+
   public render(sim: ParkSimulation, opts: Render3DOptions): void {
     this.applyCamera(opts.camera);
     const isNight = this.updateAtmosphere(sim);
@@ -1729,6 +1897,7 @@ export class ParkScene3D {
     this.syncRain(sim, opts.camera);
     this.syncParticles(sim);
     this.syncFloatingTexts(sim);
+    this.syncCoverageRing(sim, opts);
     this.syncGhost(sim, opts);
     this.renderer.render(this.scene, this.camera);
   }
