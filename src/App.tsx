@@ -158,7 +158,7 @@ export default function App() {
   } | null>(null);
 
   const [screen, setScreen] = useState<GameScreen>('TITLE_MENU');
-  const [view3D, setView3D] = useState(true);
+  const view3D = true;
   const [activeTool, setActiveTool] = useState<ToolId>('select');
   const [activeCategory, setActiveCategory] = useState<ToolbarCategory>('ride');
   const [movingBuildingId, setMovingBuildingId] = useState<string | null>(null);
@@ -2534,23 +2534,6 @@ export default function App() {
                 className="park-btn h-9 w-9 landscape-short:h-7 landscape-short:w-7 rounded-lg landscape-short:rounded-md hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
               >
                 <Minus className="w-4 h-4 landscape-short:w-3.5 landscape-short:h-3.5" />
-              </button>
-              <div className="h-px bg-[#E3DBC9] mx-1 landscape-short:mx-0.5" aria-hidden="true" />
-              <button
-                type="button"
-                onClick={() => {
-                  setView3D((v) => !v);
-                  sound.playClick();
-                }}
-                title={view3D ? 'Alternar para modo 2D clássico' : 'Alternar para mapa 3D'}
-                aria-label="Alternar modo 3D/2D"
-                className={`park-btn h-8 w-9 landscape-short:h-6 landscape-short:w-7 rounded-lg landscape-short:rounded-md text-[10px] font-extrabold inline-flex items-center justify-center cursor-pointer ${
-                  view3D
-                    ? 'bg-[#2563EB] text-white'
-                    : 'bg-[#EFE9DA] text-[#2B2A27] hover:bg-[#E5DEC9]'
-                }`}
-              >
-                {view3D ? '3D' : '2D'}
               </button>
               <button
                 type="button"
