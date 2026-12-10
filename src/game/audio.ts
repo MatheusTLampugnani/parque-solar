@@ -1,7 +1,6 @@
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private muted = false;
-  private lastCoinTime = 0;
   private pathPitchStep = 0;
   private musicStarted = false;
   private musicTimer: number | null = null;
@@ -236,27 +235,7 @@ class SoundEngine {
   }
 
   public playCoin(): void {
-    const ctx = this.ensureContext();
-    if (!ctx) return;
-    const nowMs = performance.now();
-    if (nowMs - this.lastCoinTime < 420) return;
-    this.lastCoinTime = nowMs;
-
-    const now = ctx.currentTime;
-    const notes = [987.77, 1318.51]; // B5 -> E6 subtle chime
-    notes.forEach((freq, idx) => {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      const t = now + idx * 0.045;
-      osc.type = 'sine';
-      osc.frequency.setValueAtTime(freq, t);
-      gain.gain.setValueAtTime(0.045, t);
-      gain.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start(t);
-      osc.stop(t + 0.15);
-    });
+    // Disabled: frequent high-pitched coin chime during park simulation
   }
 
   public playLevelUp(): void {

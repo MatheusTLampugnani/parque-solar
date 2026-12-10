@@ -5,6 +5,7 @@ import {
   ALL_RESEARCH_KEYS,
   ALL_RIDE_KINDS,
   BUILDING_CATALOG,
+  canPlaceOnPath,
   DAY_DURATION_SEC,
   ENTRANCE_DEFAULT_PRICE,
   ENTRANCE_POS,
@@ -1480,8 +1481,13 @@ export class ParkSimulation {
     return null;
   }
 
-  public isTileOccupied(gx: number, gy: number, ignoreBuildingId?: string): boolean {
-    if (this.paths.has(tileKey(gx, gy))) return true;
+  public isTileOccupied(
+    gx: number,
+    gy: number,
+    ignoreBuildingId?: string,
+    allowOnPath = false
+  ): boolean {
+    if (!allowOnPath && this.paths.has(tileKey(gx, gy))) return true;
     if (this.getBuildingAt(gx, gy, ignoreBuildingId)) return true;
     return false;
   }
@@ -1520,7 +1526,8 @@ export class ParkSimulation {
         }
         return { valid: false, reason: 'Já existe caminho', cost: PATH_COST, width: 1, height: 1 };
       }
-      if (this.getBuildingAt(gx, gy)) {
+      const existingBuilding = this.getBuildingAt(gx, gy);
+      if (existingBuilding && !canPlaceOnPath(existingBuilding.kind)) {
         return { valid: false, reason: 'Espaço ocupado', cost: PATH_COST, width: 1, height: 1 };
       }
       if (this.money < PATH_COST) {
@@ -1540,6 +1547,8 @@ export class ParkSimulation {
         height: h,
       };
     }
+
+    const allowOnPath = canPlaceOnPath(tool);
 
     for (let dx = 0; dx < w; dx++) {
       for (let dy = 0; dy < h; dy++) {
@@ -1563,7 +1572,7 @@ export class ParkSimulation {
             height: h,
           };
         }
-        if (this.isTileOccupied(tx, ty)) {
+        if (this.isTileOccupied(tx, ty, undefined, allowOnPath)) {
           return {
             valid: false,
             reason: 'Espaço ocupado',
@@ -1607,6 +1616,8 @@ export class ParkSimulation {
     const effRot = rotation ?? b.rotation ?? 0;
     const { width: w, height: h } = this.getRotatedSize(b.kind, effRot);
 
+    const allowOnPath = canPlaceOnPath(b.kind);
+
     for (let dx = 0; dx < w; dx++) {
       for (let dy = 0; dy < h; dy++) {
         const tx = gx + dx;
@@ -1629,7 +1640,7 @@ export class ParkSimulation {
             height: h,
           };
         }
-        if (this.isTileOccupied(tx, ty, b.id)) {
+        if (this.isTileOccupied(tx, ty, b.id, allowOnPath)) {
           return {
             valid: false,
             reason: 'Espaço ocupado',
@@ -2276,7 +2287,6 @@ export class ParkSimulation {
         this.currentDayFinance.entranceIncome += entrance.price;
         entrance.totalRevenue += entrance.price;
         entrance.dailyRevenue += entrance.price;
-        sound.playCoin();
       }
       entrance.totalUses += 1;
       this.totalEntered += 1;
@@ -2699,10 +2709,6 @@ export class ParkSimulation {
     b.totalUses += 1;
     b.currentRiders.push(v.id);
 
-    if (b.price > 0 && !this.isDemoMode) {
-      sound.playCoin();
-    }
-
     v.state = 'USING_BUILDING';
     v.usingBuildingId = b.id;
     v.queuingBuildingId = null;
@@ -2733,10 +2739,6 @@ export class ParkSimulation {
     b.dailyRevenue += earned;
     b.totalUses += 1;
     b.currentRiders.push(v.id);
-
-    if (b.price > 0 && !this.isDemoMode) {
-      sound.playCoin();
-    }
 
     const speedBonus = b.level === 1 ? 1 : b.level === 2 ? 0.8 : 0.65;
     v.state = 'USING_BUILDING';
@@ -3077,7 +3079,7 @@ export class ParkSimulation {
         spawnFloatingText: (gx, gy, text, color, zOffset) =>
           this.spawnFloatingText(gx, gy, text, color, zOffset),
         recomputeRating: () => this.recomputeRating(),
-        playWorkSound: () => sound.playPlacePath(),
+        playWorkSound: () => {},
       },
       simDt
     );
