@@ -222,6 +222,32 @@ function getWaterLakeMaterial(): THREE.MeshStandardMaterial {
   return waterLakeMat;
 }
 
+const glowSpriteCache = new Map<string, THREE.SpriteMaterial>();
+function getGlowSpriteMaterial(hexColor: string): THREE.SpriteMaterial {
+  const cached = glowSpriteCache.get(hexColor);
+  if (cached) return cached;
+  const c = document.createElement('canvas');
+  c.width = 64;
+  c.height = 64;
+  const g = c.getContext('2d')!;
+  const grad = g.createRadialGradient(32, 32, 2, 32, 32, 30);
+  grad.addColorStop(0, hexColor);
+  grad.addColorStop(0.45, hexColor + '88');
+  grad.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = grad;
+  g.fillRect(0, 0, 64, 64);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  const mat = new THREE.SpriteMaterial({
+    map: tex,
+    transparent: true,
+    blending: THREE.AdditiveBlending,
+    depthWrite: false,
+  });
+  glowSpriteCache.set(hexColor, mat);
+  return mat;
+}
+
 function addPart(
   parent: THREE.Object3D,
   geo: THREE.BufferGeometry,
@@ -577,34 +603,27 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
             new THREE.Vector3(0.65, 1.65, 0),
             new THREE.Vector3(1.15, 0.42, 0.55),
           ];
-      const trackGeo = new THREE.TubeGeometry(
-        new THREE.CatmullRomCurve3(curvePts, true),
-        36,
-        0.075,
-        8,
-        true
-      );
+      const curve = new THREE.CatmullRomCurve3(curvePts, true);
+      const trackGeo = new THREE.TubeGeometry(curve, 36, 0.075, 8, true);
       const trackMesh = new THREE.Mesh(trackGeo, trackMat);
       trackMesh.castShadow = true;
       content.add(trackMesh);
-      // 3-car coaster train
-      const spin = new THREE.Group();
-      spin.name = 'spin';
+      content.userData.coasterCurve = curve;
+      // 3-car coaster train following the 3D spline
       for (let i = 0; i < 3; i++) {
-        const a = i * 0.32;
-        addPart(
-          spin,
+        const car = addPart(
+          content,
           SHARED_BOX,
           i === 0 ? carMat : makeMat(0x38bdf8),
-          Math.cos(a) * 0.85,
-          0.44 + i * 0.08,
-          Math.sin(a) * 0.85,
-          0.32,
-          0.2,
-          0.22
+          0,
+          0.45,
+          0,
+          0.22,
+          0.18,
+          0.32
         );
+        car.name = `coasterCar_${i}`;
       }
-      content.add(spin);
       break;
     }
 
@@ -859,6 +878,12 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
         0.24,
         0.24
       );
+      if (isNight) {
+        const halo = new THREE.Sprite(getGlowSpriteMaterial('#FDE047'));
+        halo.position.set(0, 1.04, 0);
+        halo.scale.set(1.25, 1.25, 1);
+        content.add(halo);
+      }
       break;
     }
 
@@ -1284,6 +1309,10 @@ export class ParkScene3D {
       c.position.x = ((-20 + i * 9 + timeSec * 0.35) % 54) - 18;
       c.visible = nightFactor < 0.75;
     }
+    if (waterLakeMat?.map) {
+      waterLakeMat.map.offset.x = (timeSec * 0.04) % 1;
+      waterLakeMat.map.offset.y = (timeSec * 0.025) % 1;
+    }
     return nightFactor >= 0.65;
   }
 
@@ -1585,6 +1614,24 @@ export class ParkScene3D {
       if (content) {
         const spin = content.getObjectByName('spin');
         if (spin) spin.rotation.y = b.animPhase;
+        const coasterCurve = content.userData.coasterCurve as THREE.CatmullRomCurve3 | undefined;
+        if (coasterCurve) {
+          const baseT = ((b.animPhase * 0.18) % 1 + 1) % 1;
+          for (let i = 0; i < 3; i++) {
+            const car = content.getObjectByName(`coasterCar_${i}`);
+            if (car) {
+              const t = (baseT - i * 0.055 + 1) % 1;
+              const pos = coasterCurve.getPointAt(t);
+              const ahead = coasterCurve.getPointAt((t + 0.015) % 1);
+              car.position.copy(pos);
+              car.lookAt(
+                grp.position.x + b.width * 0.5 + ahead.x,
+                ahead.y,
+                grp.position.z + b.height * 0.5 + ahead.z
+              );
+            }
+          }
+        }
         const wheel = content.getObjectByName('wheel');
         if (wheel) {
           wheel.rotation.z = b.animPhase;
@@ -1727,6 +1774,8 @@ export class ParkScene3D {
         addPart(grp, SHARED_BOX, makeMat(0x1e293b), -0.05, 0.08, 0, 0.07, 0.16, 0.07).name = 'legL';
         addPart(grp, SHARED_BOX, makeMat(0x1e293b), 0.05, 0.08, 0, 0.07, 0.16, 0.07).name = 'legR';
         addPart(grp, SHARED_CYL, makeMat(roleColor), 0, 0.25, 0, 0.2, 0.24, 0.2);
+        addPart(grp, SHARED_BOX, makeMat(roleColor), -0.13, 0.24, 0, 0.06, 0.18, 0.06).name = 'armL';
+        addPart(grp, SHARED_BOX, makeMat(roleColor), 0.13, 0.24, 0, 0.06, 0.18, 0.06).name = 'armR';
         addPart(grp, SHARED_SPHERE, makeMat(0xfde68a), 0, 0.44, 0, 0.18, 0.18, 0.18);
         addPart(grp, SHARED_CYL, makeMat(roleColor), 0, 0.54, 0, 0.21, 0.08, 0.21);
         grp.traverse((o) => {
@@ -1738,8 +1787,12 @@ export class ParkScene3D {
       const stride = s.state !== 'WORKING' ? Math.sin(timeSec * 10 + s.x + s.y) * 0.42 : 0;
       const legL = grp.getObjectByName('legL');
       const legR = grp.getObjectByName('legR');
+      const armL = grp.getObjectByName('armL');
+      const armR = grp.getObjectByName('armR');
       if (legL) legL.rotation.x = stride;
       if (legR) legR.rotation.x = -stride;
+      if (armL) armL.rotation.x = -stride * 0.8;
+      if (armR) armR.rotation.x = stride * 0.8;
       const staffBridgeY =
         sim.pathStyles.get(`${Math.floor(s.x)},${Math.floor(s.y)}`) === 'bridge' ? 0.56 : 0;
       grp.position.set(s.x, staffBridgeY, s.y);
@@ -1759,6 +1812,11 @@ export class ParkScene3D {
         addPart(grp, SHARED_BOX, makeMat(pants), -0.045, 0.08, 0, 0.065, 0.16, 0.065).name = 'legL';
         addPart(grp, SHARED_BOX, makeMat(pants), 0.045, 0.08, 0, 0.065, 0.16, 0.065).name = 'legR';
         addPart(grp, SHARED_CYL, makeMat(shirt), 0, 0.24, 0, 0.18, 0.22, 0.18);
+        addPart(grp, SHARED_BOX, makeMat(shirt), -0.12, 0.24, 0, 0.055, 0.16, 0.055).name = 'armL';
+        addPart(grp, SHARED_BOX, makeMat(shirt), 0.12, 0.24, 0, 0.055, 0.16, 0.055).name = 'armR';
+        const snack = addPart(grp, SHARED_CYL, makeMat(0xf59e0b), 0.13, 0.18, 0.07, 0.07, 0.09, 0.07, false);
+        snack.name = 'snack';
+        snack.visible = false;
         addPart(grp, SHARED_SPHERE, makeMat(skin), 0, 0.42, 0, 0.16, 0.16, 0.16);
         addPart(grp, SHARED_SPHERE, makeMat(hair), 0, 0.48, -0.02, 0.15, 0.1, 0.15);
 
@@ -1807,8 +1865,14 @@ export class ParkScene3D {
       const visStride = v.state === 'WALKING' || v.state === 'LEAVING' ? Math.sin(timeSec * 9.5 + v.x * 2 + v.y) * 0.4 : 0;
       const vLegL = grp.getObjectByName('legL');
       const vLegR = grp.getObjectByName('legR');
+      const vArmL = grp.getObjectByName('armL');
+      const vArmR = grp.getObjectByName('armR');
+      const vSnack = grp.getObjectByName('snack');
       if (vLegL) vLegL.rotation.x = visStride;
       if (vLegR) vLegR.rotation.x = -visStride;
+      if (vArmL) vArmL.rotation.x = -visStride * 0.8;
+      if (vArmR) vArmR.rotation.x = visStride * 0.8;
+      if (vSnack) vSnack.visible = v.carryingTrash;
       const visBridgeY =
         sim.pathStyles.get(`${Math.floor(v.x)},${Math.floor(v.y)}`) === 'bridge' ? 0.56 : 0;
       grp.position.set(v.x, visBridgeY, v.y);
