@@ -7,13 +7,15 @@ export type BuildingRotation = 0 | 1 | 2 | 3;
 
 export type PathStyle = 'stone' | 'brick' | 'wood' | 'bridge';
 
-export type WeatherType = 'sunny' | 'rainy';
+export type WeatherType = 'sunny' | 'rainy' | 'snowy';
 
 export type ParkEventKind =
   | 'busy_weekend'
   | 'quality_inspection'
   | 'food_festival'
-  | 'family_day';
+  | 'family_day'
+  | 'winter_festival'
+  | 'halloween_night';
 
 export interface ActiveParkEvent {
   kind: ParkEventKind;

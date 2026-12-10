@@ -13,6 +13,7 @@ import {
   Play,
   Save,
   Smile,
+  Snowflake,
   Sun,
   Sunset,
   Target,
@@ -97,15 +98,19 @@ export const TopHud: React.FC<TopHudProps> = ({
   const weatherTooltip =
     hud.weather === 'rainy'
       ? 'Chuva — visitantes procuram guarda-chuvas na Loja de Lembranças'
-      : hud.dayFraction >= 0.78
-        ? 'Noite — postes iluminam os caminhos'
-        : hud.dayFraction >= 0.62
-          ? 'Entardecer — iluminação do parque acendendo'
-          : 'Dia ensolarado';
+      : hud.weather === 'snowy'
+        ? 'Neve — Festival de Inverno ativo no parque!'
+        : hud.dayFraction >= 0.78
+          ? 'Noite — postes iluminam os caminhos'
+          : hud.dayFraction >= 0.62
+            ? 'Entardecer — iluminação do parque acendendo'
+            : 'Dia ensolarado';
 
   const weatherIcon =
     hud.weather === 'rainy' ? (
       <CloudRain className="w-3.5 h-3.5 text-[#2563EB] shrink-0" />
+    ) : hud.weather === 'snowy' ? (
+      <Snowflake className="w-3.5 h-3.5 text-[#0284C7] shrink-0" />
     ) : hud.dayFraction >= 0.78 ? (
       <Moon className="w-3.5 h-3.5 text-[#4F46E5] shrink-0" />
     ) : hud.dayFraction >= 0.62 ? (

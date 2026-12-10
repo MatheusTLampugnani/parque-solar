@@ -1,6 +1,9 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Award,
+  Camera,
+  CheckCircle2,
+  Circle,
   Crosshair,
   Gamepad2,
   Minus,
@@ -32,6 +35,7 @@ import {
   getBuildingName,
   getBuildingVisualHeight,
   getPlotForTile,
+  isRideKind,
   isSceneryKind,
   STAFF_CATALOG,
 } from './game/catalog';
@@ -161,6 +165,10 @@ export default function App() {
   const view3D = true;
   const [followingVisitorId, setFollowingVisitorId] = useState<string | null>(null);
   const followingVisitorIdRef = useRef<string | null>(null);
+  const [ridingBuildingId, setRidingBuildingId] = useState<string | null>(null);
+  const ridingBuildingIdRef = useRef<string | null>(null);
+  const [photoMode, setPhotoMode] = useState(false);
+  const [tutorialDismissed, setTutorialDismissed] = useState(false);
   const [activeTool, setActiveTool] = useState<ToolId>('select');
   const [activeCategory, setActiveCategory] = useState<ToolbarCategory>('ride');
   const [movingBuildingId, setMovingBuildingId] = useState<string | null>(null);
@@ -197,11 +205,17 @@ export default function App() {
     titleSelectedSlotRef.current = titleSelectedSlot;
   }, [titleSelectedSlot]);
 
-  // Subtle celebratory rumble on level-up when playing with gamepad
+  // Celebratory 3D fireworks & subtle rumble on level-up
   useEffect(() => {
     const lvl = hud.recentLevelUp?.level ?? null;
-    if (lvl !== null && lvl !== lastLevelUpLevelRef.current && gamepadActiveRef.current) {
-      gamepadManagerRef.current.rumble('levelup');
+    if (lvl !== null && lvl !== lastLevelUpLevelRef.current) {
+      scene3dRef.current?.triggerFireworks(
+        camera3dRef.current.targetX,
+        camera3dRef.current.targetZ
+      );
+      if (gamepadActiveRef.current) {
+        gamepadManagerRef.current.rumble('levelup');
+      }
     }
     lastLevelUpLevelRef.current = lvl;
   }, [hud.recentLevelUp]);
@@ -745,10 +759,32 @@ export default function App() {
         camera3dRef.current.pitch = 0.78;
         camera3dRef.current.distance = 18;
       } else {
+        ridingBuildingIdRef.current = null;
+        setRidingBuildingId(null);
         followingVisitorIdRef.current = visitorId;
         setFollowingVisitorId(visitorId);
         camera3dRef.current.pitch = 0.28;
         camera3dRef.current.distance = 3.8;
+        if (simRef.current) {
+          simRef.current.selection = null;
+          syncHud();
+        }
+      }
+      sound.playClick();
+    },
+    [syncHud]
+  );
+
+  const handleToggleRideCamera = useCallback(
+    (buildingId: string) => {
+      if (ridingBuildingIdRef.current === buildingId) {
+        ridingBuildingIdRef.current = null;
+        setRidingBuildingId(null);
+      } else {
+        followingVisitorIdRef.current = null;
+        setFollowingVisitorId(null);
+        ridingBuildingIdRef.current = buildingId;
+        setRidingBuildingId(buildingId);
         if (simRef.current) {
           simRef.current.selection = null;
           syncHud();
@@ -1372,6 +1408,7 @@ export default function App() {
           placementRotation: placementRotationRef.current,
           pathStyle: pathStyleRef.current,
           timeSec: clockSec,
+          rideCameraBuildingId: ridingBuildingIdRef.current,
         });
       } else {
         renderPark(ctx, window.innerWidth, window.innerHeight, sim, {
@@ -1424,6 +1461,11 @@ export default function App() {
         if (mode === 'PAUSED') {
           setScreenMode('PLAYING');
           sound.playClick();
+        } else if (photoMode) {
+          setPhotoMode(false);
+          sound.playClick();
+        } else if (ridingBuildingIdRef.current) {
+          handleToggleRideCamera(ridingBuildingIdRef.current);
         } else if (followingVisitorIdRef.current) {
           handleToggleFollowVisitor(followingVisitorIdRef.current);
         } else if (movingBuildingIdRef.current) {
@@ -1597,6 +1639,8 @@ export default function App() {
     handleSelectCategory,
     handleStartNewSlot,
     handleToggleDrawer,
+    handleToggleRideCamera,
+    photoMode,
     rightDrawer,
     rotateTerrain,
     setScreenMode,
@@ -2349,7 +2393,23 @@ export default function App() {
         />
       )}
 
-      {screen !== 'TITLE_MENU' && (
+      {screen !== 'TITLE_MENU' && photoMode && (
+        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-30 pointer-events-auto">
+          <button
+            type="button"
+            onClick={() => {
+              setPhotoMode(false);
+              sound.playClick();
+            }}
+            className="park-panel park-btn rounded-full px-4 py-2 text-xs font-bold text-[#2B2A27] inline-flex items-center gap-2 cursor-pointer border border-[#D7CEBC]"
+          >
+            <Camera className="w-4 h-4 text-[#E54D3C]" />
+            Sair do Modo Foto (Esc)
+          </button>
+        </div>
+      )}
+
+      {screen !== 'TITLE_MENU' && !photoMode && (
         <>
           <TopHud
             hud={hud}
@@ -2491,7 +2551,30 @@ export default function App() {
             onBuyPlot={handleBuyPlot}
             followingVisitorId={followingVisitorId}
             onToggleFollowVisitor={handleToggleFollowVisitor}
+            ridingBuildingId={ridingBuildingId}
+            onToggleRideCamera={handleToggleRideCamera}
           />
+
+          {ridingBuildingId && screen === 'PLAYING' && (
+            <div className="fixed top-[max(3.75rem,calc(env(safe-area-inset-top)+3.25rem))] left-1/2 -translate-x-1/2 z-30 pointer-events-auto">
+              <div className="park-panel rounded-xl px-3 py-1.5 flex items-center gap-2.5 border-2 border-[#0EA5E9] bg-[#F0F9FF]">
+                <span className="text-xs font-bold text-[#0C4A6E]">
+                  No brinquedo:{' '}
+                  {(() => {
+                    const b = simRef.current!.buildings.find((item) => item.id === ridingBuildingId);
+                    return b ? getBuildingName(b.kind) : 'Atração';
+                  })()}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => handleToggleRideCamera(ridingBuildingId)}
+                  className="park-btn h-7 px-2.5 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[11px] font-bold cursor-pointer"
+                >
+                  Sair (Esc)
+                </button>
+              </div>
+            </div>
+          )}
 
           {followingVisitorId && screen === 'PLAYING' && (
             <div className="fixed top-[max(3.75rem,calc(env(safe-area-inset-top)+3.25rem))] left-1/2 -translate-x-1/2 z-30 pointer-events-auto">
@@ -2613,8 +2696,77 @@ export default function App() {
               >
                 <Crosshair className="w-4 h-4 landscape-short:w-3.5 landscape-short:h-3.5" />
               </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPhotoMode(true);
+                  sound.playClick();
+                }}
+                title="Modo Foto (oculta interface)"
+                aria-label="Modo Foto"
+                className="park-btn h-9 w-9 landscape-short:h-7 landscape-short:w-7 rounded-lg landscape-short:rounded-md hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
+              >
+                <Camera className="w-4 h-4 landscape-short:w-3.5 landscape-short:h-3.5" />
+              </button>
             </div>
           </div>
+
+          {screen === 'PLAYING' &&
+            hud.gameMode === 'career' &&
+            hud.day <= 2 &&
+            !tutorialDismissed &&
+            !hasInspectorOpen &&
+            rightDrawer === 'none' && (() => {
+              const rides = simRef.current!.buildings.filter((b) => isRideKind(b.kind));
+              const step1 = rides.length > 0;
+              const step2 = step1 && rides.every((b) => b.connected);
+              const step3 = rides.some(
+                (b) =>
+                  b.kind !== 'entrance' &&
+                  (b.level > 1 || b.price !== BUILDING_CATALOG[b.kind].defaultPrice)
+              );
+              if (step1 && step2 && step3) return null;
+              const steps = [
+                { done: step1, label: 'Construa uma atração na barra abaixo' },
+                { done: step2, label: 'Conecte um caminho até a atração' },
+                { done: step3, label: 'Clique na atração e ajuste o preço ou nível' },
+              ];
+              return (
+                <div className="fixed top-[max(3.75rem,calc(env(safe-area-inset-top)+3.25rem))] right-[max(0.5rem,env(safe-area-inset-right))] z-20 w-[235px] pointer-events-auto hidden sm:block">
+                  <div className="park-panel rounded-xl p-2.5 border border-[#D7CEBC]">
+                    <div className="flex items-center justify-between gap-2 mb-1.5">
+                      <span className="text-[11px] font-bold text-[#2B2A27]">
+                        Primeiros Passos
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setTutorialDismissed(true)}
+                        className="text-[10px] font-semibold text-[#6E695E] hover:text-[#2B2A27] cursor-pointer"
+                      >
+                        Pular
+                      </button>
+                    </div>
+                    <div className="flex flex-col gap-1">
+                      {steps.map((st, idx) => (
+                        <div
+                          key={idx}
+                          className={`flex items-start gap-1.5 text-[11px] leading-tight ${
+                            st.done ? 'text-[#15803D] line-through opacity-75' : 'text-[#4A4740]'
+                          }`}
+                        >
+                          {st.done ? (
+                            <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#16A34A]" />
+                          ) : (
+                            <Circle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-[#9CA3AF]" />
+                          )}
+                          <span>{st.label}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
 
           {movingBuildingObj && screen === 'PLAYING' && !hasInspectorOpen && rightDrawer === 'none' && (
             <div className="sm:hidden landscape-short:block fixed bottom-[max(8.25rem,calc(env(safe-area-inset-bottom)+7.75rem))] landscape-short:bottom-[max(5.8rem,calc(env(safe-area-inset-bottom)+5.4rem))] left-1/2 -translate-x-1/2 z-20 pointer-events-auto max-w-[calc(100vw-5.5rem)]">

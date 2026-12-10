@@ -721,7 +721,8 @@ export class ParkSimulation {
     this.day = typeof data.day === 'number' ? Math.max(1, data.day) : 1;
     this.dayTime =
       typeof data.dayTime === 'number' ? clamp(data.dayTime, 0, DAY_DURATION_SEC) : 16;
-    this.weather = data.weather === 'rainy' ? 'rainy' : 'sunny';
+    this.weather =
+      data.weather === 'snowy' ? 'snowy' : data.weather === 'rainy' ? 'rainy' : 'sunny';
     this.activeEvent = data.activeEvent ?? null;
     this.totalEntered = typeof data.totalEntered === 'number' ? data.totalEntered : 0;
     this.parkStars = typeof data.parkStars === 'number' ? clamp(data.parkStars, 0, 5) : 0;
@@ -3298,10 +3299,10 @@ export class ParkSimulation {
         (this.cachedRating >= 80 ? 1 : 0) + (litter <= 3 ? 1 : 0) + (broken === 0 ? 1 : 0);
       current = checks;
       completed = checks === 3;
-    } else if (ev.kind === 'food_festival') {
+    } else if (ev.kind === 'food_festival' || ev.kind === 'winter_festival') {
       current = this.eventShopSalesToday;
       completed = current >= target;
-    } else if (ev.kind === 'busy_weekend') {
+    } else if (ev.kind === 'busy_weekend' || ev.kind === 'halloween_night') {
       current = this.eventRidesToday;
       completed = current >= target;
     } else if (ev.kind === 'family_day') {
@@ -3364,8 +3365,10 @@ export class ParkSimulation {
       this.spawnFloatingText(ENTRANCE_POS.x + 0.5, ENTRANCE_POS.y - 0.5, label, '#D97706', 42);
     }
 
-    // Roll new day's weather (~28% chance of rain from Day 2 onward)
-    this.weather = this.day >= 2 && Math.random() < 0.28 ? 'rainy' : 'sunny';
+    // Roll new day's weather (~25% rain, ~12% snow from Day 2 onward)
+    const wRoll = Math.random();
+    this.weather =
+      this.day >= 2 && wRoll < 0.25 ? 'rainy' : this.day >= 3 && wRoll < 0.37 ? 'snowy' : 'sunny';
 
     // Roll optional special event (about every other day from Day 2 onward)
     if (this.day >= 2 && (this.day % 2 === 0 || Math.random() < 0.35)) {
@@ -3374,11 +3377,38 @@ export class ParkSimulation {
         'quality_inspection',
         'food_festival',
         'family_day',
+        'winter_festival',
+        'halloween_night',
       ];
       const pick = randomItem(kinds);
       const evDef = PARK_EVENTS_CATALOG[pick];
       const scale = Math.max(1, this.parkLevel * 0.5);
-      if (pick === 'quality_inspection') {
+      if (pick === 'winter_festival') {
+        this.weather = 'snowy';
+        this.activeEvent = {
+          kind: evDef.kind,
+          title: evDef.title,
+          description: evDef.description,
+          day: this.day,
+          goalLabel: 'Vendas em lojas na neve',
+          current: 0,
+          target: Math.round(14 + scale * 6),
+          rewardMoney: 1150,
+          rewardXp: 110,
+        };
+      } else if (pick === 'halloween_night') {
+        this.activeEvent = {
+          kind: evDef.kind,
+          title: evDef.title,
+          description: evDef.description,
+          day: this.day,
+          goalLabel: 'Passeios em atrações hoje',
+          current: 0,
+          target: Math.round(16 + scale * 7),
+          rewardMoney: 1300,
+          rewardXp: 120,
+        };
+      } else if (pick === 'quality_inspection') {
         this.activeEvent = {
           kind: evDef.kind,
           title: evDef.title,
