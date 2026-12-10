@@ -131,7 +131,8 @@ export function isPointInIsoBox(
   w: number,
   h: number,
   visualHeight: number,
-  rot: CameraRotation = activeViewRotation
+  rot: CameraRotation = activeViewRotation,
+  paddingPx = 0
 ): boolean {
   const p0 = gridToView(gx, gy, rot);
   const p1 = gridToView(gx + w, gy, rot);
@@ -146,15 +147,19 @@ export function isPointInIsoBox(
   const halfW = TILE_W / 2;
   const halfH = TILE_H / 2;
   const u = wx / halfW;
+  const uMinBound = minVx - maxVy;
+  const uMaxBound = maxVx - minVy;
+  const padU = paddingPx / halfW;
 
-  if (u < minVx - maxVy || u > maxVx - minVy) {
+  if (u < uMinBound - padU || u > uMaxBound + padU) {
     return false;
   }
 
-  const vMin = Math.max(2 * minVx - u, 2 * minVy + u);
-  const vMax = Math.min(2 * maxVx - u, 2 * maxVy + u);
+  const uClamped = Math.max(uMinBound, Math.min(uMaxBound, u));
+  const vMin = Math.max(2 * minVx - uClamped, 2 * minVy + uClamped);
+  const vMax = Math.min(2 * maxVx - uClamped, 2 * maxVy + uClamped);
 
-  return wy <= vMax * halfH && wy >= vMin * halfH - visualHeight;
+  return wy <= vMax * halfH + paddingPx && wy >= vMin * halfH - visualHeight - paddingPx;
 }
 
 /**

@@ -1040,6 +1040,7 @@ export default function App() {
         rectDepth(a.x, a.y, a.width, a.height, cam.rotation)
     );
 
+    // Pass 1: tight 3D hit (2px) so adjacent buildings never steal direct clicks
     for (const b of sorted) {
       if (
         isPointInIsoBox(
@@ -1050,7 +1051,28 @@ export default function App() {
           b.width,
           b.height,
           getBuildingVisualHeight(b.kind),
-          cam.rotation
+          cam.rotation,
+          2
+        )
+      ) {
+        return b;
+      }
+    }
+
+    // Pass 2: zoom-compensated generous hit for edges & small 1x1 props on touch
+    const generousPad = Math.max(7, Math.min(15, 8 / cam.zoom));
+    for (const b of sorted) {
+      if (
+        isPointInIsoBox(
+          wx,
+          wy,
+          b.x,
+          b.y,
+          b.width,
+          b.height,
+          getBuildingVisualHeight(b.kind),
+          cam.rotation,
+          generousPad
         )
       ) {
         return b;
@@ -1132,9 +1154,9 @@ export default function App() {
 
     // 1. Check staff members first so they're easy to inspect
     let closestStaffId: string | null = null;
-    let closestStaffDist = 17;
+    let closestStaffDist = Math.max(20, Math.min(32, 22 / cam.zoom));
     for (const s of sim.staff) {
-      const p = gridToWorld(s.x, s.y, 10, cam.rotation);
+      const p = gridToWorld(s.x, s.y, 11, cam.rotation);
       const d = Math.hypot(wx - p.x, wy - p.y);
       if (d < closestStaffDist) {
         closestStaffDist = d;
@@ -1151,10 +1173,10 @@ export default function App() {
 
     // 2. Check walking/queuing visitors
     let closestVisitorId: string | null = null;
-    let closestDist = 16;
+    let closestDist = Math.max(19, Math.min(30, 20 / cam.zoom));
     for (const v of sim.visitors) {
       if (v.state === 'USING_BUILDING') continue;
-      const p = gridToWorld(v.x, v.y, 10, cam.rotation);
+      const p = gridToWorld(v.x, v.y, 11, cam.rotation);
       const d = Math.hypot(wx - p.x, wy - p.y);
       if (d < closestDist) {
         closestDist = d;
@@ -1182,13 +1204,31 @@ export default function App() {
     }
 
     const tile = pickTileFromEvent(clientX, clientY);
-    if (tile) {
-      if (sim.litter.has(tileKey(tile.x, tile.y))) {
-        sim.cleanLitterAt(tile.x, tile.y);
-        syncHud();
-        return;
-      }
+    if (tile && sim.litter.has(tileKey(tile.x, tile.y))) {
+      sim.cleanLitterAt(tile.x, tile.y);
+      syncHud();
+      return;
+    }
 
+    // Generous litter hit check for near-misses on paths
+    let closestLitter: { x: number; y: number } | null = null;
+    let closestLitterDist = Math.max(18, Math.min(28, 19 / cam.zoom));
+    sim.litter.forEach((_count, key) => {
+      const [lx, ly] = key.split(',').map(Number);
+      const lp = gridToWorld(lx + 0.5, ly + 0.5, 4, cam.rotation);
+      const d = Math.hypot(wx - lp.x, wy - lp.y);
+      if (d < closestLitterDist) {
+        closestLitterDist = d;
+        closestLitter = { x: lx, y: ly };
+      }
+    });
+    if (closestLitter) {
+      sim.cleanLitterAt((closestLitter as { x: number; y: number }).x, (closestLitter as { x: number; y: number }).y);
+      syncHud();
+      return;
+    }
+
+    if (tile) {
       if (!sim.isTileUnlocked(tile.x, tile.y)) {
         const plot = getPlotForTile(tile.x, tile.y);
         if (plot) {
@@ -1243,6 +1283,16 @@ export default function App() {
       p.mode = 'pan';
     } else if (toolRef.current === 'path' || toolRef.current === 'demolish') {
       p.mode = 'paint';
+      if (toolRef.current === 'demolish') {
+        const picked = pickBuildingAtScreenPos(e.clientX, e.clientY);
+        if (picked && picked.kind !== 'entrance') {
+          if (simRef.current?.demolishBuildingById(picked.id)) {
+            p.lastPaintedKey = `${picked.x},${picked.y}`;
+            syncHud();
+            return;
+          }
+        }
+      }
       const tile = pickTileFromEvent(e.clientX, e.clientY);
       if (tile) applyToolAt(tile, false);
     } else if (toolRef.current === 'move') {
