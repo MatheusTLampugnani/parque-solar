@@ -1873,6 +1873,10 @@ export function isSceneryKind(kind: BuildingKind): boolean {
   return kind !== 'entrance' && BUILDING_CATALOG[kind].category === 'scenery';
 }
 
+export function canPlaceOnPath(kind: BuildingKind): boolean {
+  return kind === 'trash_bin' || isSceneryKind(kind);
+}
+
 export function getBuildingName(kind: BuildingKind): string {
   if (kind === 'entrance') return 'Entrada do Parque';
   return BUILDING_CATALOG[kind].name;

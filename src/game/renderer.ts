@@ -1,5 +1,6 @@
 import {
   BUILDING_CATALOG,
+  canPlaceOnPath,
   getBuildingVisualHeight,
   getEffectiveCapacity,
   getIslandBounds,
@@ -44,6 +45,7 @@ export interface RenderOptions {
   placementRotation: BuildingRotation;
   pathStyle: PathStyle;
   timeSec: number;
+  showGamepadTileHighlight?: boolean;
 }
 
 interface DepthItem {
@@ -334,7 +336,15 @@ export function renderPark(
           'green'
         );
       }
-      drawIsoDiamond(ctx, selB.x - 0.04, selB.y - 0.04, selB.width + 0.08, selB.height + 0.08, 1);
+      const selOnPath = canPlaceOnPath(selB.kind) && sim.paths.has(tileKey(selB.x, selB.y));
+      drawIsoDiamond(
+        ctx,
+        selB.x - 0.04,
+        selB.y - 0.04,
+        selB.width + 0.08,
+        selB.height + 0.08,
+        selOnPath ? 3 : 1
+      );
       ctx.strokeStyle = '#F2A922';
       ctx.lineWidth = 3;
       ctx.stroke();
@@ -343,9 +353,21 @@ export function renderPark(
     }
   }
 
-  // 5. Hover placement preview on ground
-  if (hoverTile && !sim.isDemoMode && tool !== 'select') {
-    drawHoverPreview(ctx, sim, tool, hoverTile, movingBuildingId, placementRotation, pathStyle);
+  // 5. Hover placement preview on ground (or subtle gamepad reticle tile highlight in select mode)
+  if (hoverTile && !sim.isDemoMode) {
+    if (tool !== 'select') {
+      drawHoverPreview(ctx, sim, tool, hoverTile, movingBuildingId, placementRotation, pathStyle);
+    } else if (opts.showGamepadTileHighlight) {
+      drawIsoDiamond(ctx, hoverTile.x, hoverTile.y, 1, 1, 1.5);
+      ctx.fillStyle = 'rgba(255, 253, 247, 0.16)';
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(43, 42, 39, 0.45)';
+      ctx.lineWidth = 3.2;
+      ctx.stroke();
+      ctx.strokeStyle = '#FFFDF7';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
   }
 
   // 6. Depth-sorted world objects (trees, buildings, walking/queuing visitors, staff)
@@ -1069,8 +1091,9 @@ function drawHoverPreview(
         );
       }
 
-      const check = sim.checkMovePlacement(moving.id, hoverTile.x, hoverTile.y);
-      drawIsoDiamond(ctx, hoverTile.x, hoverTile.y, check.width, check.height, 2);
+      const check = sim.checkMovePlacement(moving.id, hoverTile.x, hoverTile.y, placementRotation);
+      const moveHoverZ = sim.paths.has(tileKey(hoverTile.x, hoverTile.y)) ? 3 : 2;
+      drawIsoDiamond(ctx, hoverTile.x, hoverTile.y, check.width, check.height, moveHoverZ);
       ctx.fillStyle = check.valid ? 'rgba(34, 160, 107, 0.34)' : 'rgba(220, 38, 38, 0.34)';
       ctx.fill();
       ctx.strokeStyle = check.valid ? '#15803D' : '#DC2626';
@@ -1143,8 +1166,9 @@ function drawHoverPreview(
     );
   }
 
-  const check = sim.checkPlacement(tool, hoverTile.x, hoverTile.y, pathStyle);
-  drawIsoDiamond(ctx, hoverTile.x, hoverTile.y, check.width, check.height, 2);
+  const check = sim.checkPlacement(tool, hoverTile.x, hoverTile.y, pathStyle, placementRotation);
+  const hoverZ = sim.paths.has(tileKey(hoverTile.x, hoverTile.y)) ? 3 : 2;
+  drawIsoDiamond(ctx, hoverTile.x, hoverTile.y, check.width, check.height, hoverZ);
   ctx.fillStyle = check.valid ? 'rgba(34, 160, 107, 0.32)' : 'rgba(220, 38, 38, 0.32)';
   ctx.fill();
   ctx.strokeStyle = check.valid ? '#15803D' : '#DC2626';
@@ -1221,7 +1245,21 @@ function drawBuilding(
   const anchor = gridToWorld(b.x + b.width * 0.5, b.y + b.height * 0.5, 0);
   const effRot = (((b.rotation ?? 0) + cameraRot) % 4) as BuildingRotation;
 
+  let onPath = false;
+  if (canPlaceOnPath(b.kind)) {
+    for (let dx = 0; dx < b.width && !onPath; dx++) {
+      for (let dy = 0; dy < b.height && !onPath; dy++) {
+        if (sim.paths.has(tileKey(b.x + dx, b.y + dy))) {
+          onPath = true;
+        }
+      }
+    }
+  }
+
   ctx.save();
+  if (onPath) {
+    ctx.translate(0, -2.5);
+  }
   if (popScale !== 1) {
     ctx.translate(anchor.x, anchor.y);
     ctx.scale(popScale, popScale);
