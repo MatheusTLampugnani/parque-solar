@@ -8,6 +8,7 @@ import {
 } from './catalog';
 import { ParkSimulation } from './simulation';
 import {
+  BuildableKind,
   BuildingInstance,
   BuildingKind,
   BuildingRotation,
@@ -1451,4 +1452,115 @@ export class ParkScene3D {
   public dispose(): void {
     this.renderer.dispose();
   }
+}
+
+const thumbCache = new Map<string, string>();
+let thumbRenderer: THREE.WebGLRenderer | null = null;
+let thumbScene: THREE.Scene | null = null;
+let thumbCamera: THREE.PerspectiveCamera | null = null;
+
+function ensureThumbRenderer(): {
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  camera: THREE.PerspectiveCamera;
+} | null {
+  if (typeof document === 'undefined') return null;
+  if (!thumbRenderer) {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 96;
+      canvas.height = 96;
+      thumbRenderer = new THREE.WebGLRenderer({
+        canvas,
+        alpha: true,
+        antialias: true,
+        preserveDrawingBuffer: true,
+      });
+      thumbRenderer.setSize(96, 96, false);
+      thumbRenderer.toneMapping = THREE.ACESFilmicToneMapping;
+      thumbRenderer.toneMappingExposure = 1.15;
+
+      thumbScene = new THREE.Scene();
+      const hemi = new THREE.HemisphereLight(0xfffaf0, 0x6b7280, 1.1);
+      thumbScene.add(hemi);
+      const dir = new THREE.DirectionalLight(0xfff5e0, 1.5);
+      dir.position.set(4, 7, 5);
+      thumbScene.add(dir);
+
+      thumbCamera = new THREE.PerspectiveCamera(34, 1, 0.1, 50);
+    } catch {
+      return null;
+    }
+  }
+  return { renderer: thumbRenderer, scene: thumbScene!, camera: thumbCamera! };
+}
+
+export function getToolThumbnail3D(kind: BuildableKind | 'path'): string | null {
+  const cached = thumbCache.get(kind);
+  if (cached) return cached;
+
+  const ctx = ensureThumbRenderer();
+  if (!ctx) return null;
+
+  let mesh: THREE.Object3D;
+  if (kind === 'path') {
+    const grp = new THREE.Group();
+    addPart(grp, SHARED_BOX, makeMat(0xd9d1bc, 0.8), 0, 0, 0, 1.15, 0.22, 1.15, false);
+    addPart(grp, SHARED_BOX, makeMat(0xb8ae96, 0.85), 0, -0.1, 0, 1.18, 0.08, 1.18, false);
+    mesh = grp;
+  } else {
+    const def = BUILDING_CATALOG[kind];
+    if (!def) return null;
+    const dummy: BuildingInstance = {
+      id: `thumb_${kind}`,
+      kind,
+      x: 0,
+      y: 0,
+      width: def.width,
+      height: def.height,
+      rotation: 0,
+      level: 1,
+      price: def.defaultPrice,
+      totalRevenue: 0,
+      dailyRevenue: 0,
+      totalUses: 0,
+      currentRiders: [],
+      queue: [],
+      cycleTimer: 0,
+      animPhase: 0.4,
+      builtAt: 0,
+      connected: true,
+      quality: def.baseQuality,
+      condition: 100,
+      broken: false,
+      stock: def.maxStock,
+      maxStock: def.maxStock,
+    };
+    mesh = buildBuildingMesh3D(dummy, false);
+  }
+
+  ctx.scene.add(mesh);
+
+  const box = new THREE.Box3().setFromObject(mesh);
+  const center = new THREE.Vector3();
+  const size = new THREE.Vector3();
+  box.getCenter(center);
+  box.getSize(size);
+
+  const maxDim = Math.max(size.x, size.y, size.z, 0.8);
+  const fovRad = (ctx.camera.fov * Math.PI) / 180;
+  const dist = (maxDim * 0.82) / Math.tan(fovRad / 2);
+
+  ctx.camera.position.set(
+    center.x + dist * 0.72,
+    center.y + dist * 0.56,
+    center.z + dist * 0.72
+  );
+  ctx.camera.lookAt(center.x, center.y, center.z);
+  ctx.renderer.render(ctx.scene, ctx.camera);
+
+  const dataUrl = ctx.renderer.domElement.toDataURL('image/png');
+  ctx.scene.remove(mesh);
+  thumbCache.set(kind, dataUrl);
+  return dataUrl;
 }
