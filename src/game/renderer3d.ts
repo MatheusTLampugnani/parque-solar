@@ -111,6 +111,8 @@ const SHARED_CYL = new THREE.CylinderGeometry(0.5, 0.5, 1, 14);
 const SHARED_CONE = new THREE.ConeGeometry(0.5, 1, 14);
 const SHARED_SPHERE = new THREE.SphereGeometry(0.5, 12, 10);
 const SHARED_TORUS = new THREE.TorusGeometry(0.5, 0.075, 10, 26);
+const SHARED_ROCK = new THREE.IcosahedronGeometry(0.5, 0);
+const SHARED_CIRCLE = new THREE.CircleGeometry(0.5, 20);
 
 const SHARED_GEOMETRIES = new Set<THREE.BufferGeometry>([
   SHARED_BOX,
@@ -118,6 +120,8 @@ const SHARED_GEOMETRIES = new Set<THREE.BufferGeometry>([
   SHARED_CONE,
   SHARED_SPHERE,
   SHARED_TORUS,
+  SHARED_ROCK,
+  SHARED_CIRCLE,
 ]);
 
 /** Materiais de caches globais, reutilizados entre meshes: nunca descartar. */
@@ -535,6 +539,66 @@ function addSignPlane(
   mesh.position.set(x, y, z);
   mesh.rotation.set(rotX, rotY, 0);
   parent.add(mesh);
+}
+
+const STRING_LIGHT_COLORS = [0xfacc15, 0xec4899, 0x38bdf8, 0x22c55e, 0xf97316];
+/** Cordão de luzinhas festivas na fachada (emissivas; halo só à noite). */
+function addStringLights(
+  parent: THREE.Object3D, width: number, y: number, z: number, isNight: boolean, seed = 0
+): void {
+  const n = Math.max(5, Math.min(11, Math.round(width * 5)));
+  for (let i = 0; i < n; i++) {
+    const x = -width / 2 + (width * (i + 0.5)) / n;
+    const sag = Math.sin((i / (n - 1)) * Math.PI) * -0.07;
+    const color = STRING_LIGHT_COLORS[(i + seed) % STRING_LIGHT_COLORS.length];
+    addPart(parent, SHARED_SPHERE,
+      isNight ? makeEmissiveMat(color, color, 1.6) : makeMat(color, 0.4),
+      x, y + sag, z, 0.07, 0.07, 0.07, false);
+  }
+  if (isNight) {
+    const halo = new THREE.Sprite(getGlowSpriteMaterial('#FDE68A'));
+    halo.position.set(0, y - 0.04, z + 0.05);
+    halo.scale.set(width * 1.15, 0.55, 1);
+    parent.add(halo);
+  }
+}
+
+/** Janelas com moldura; acesas (emissivas) à noite. */
+function addWindows(
+  parent: THREE.Object3D, width: number, y: number, z: number, isNight: boolean, count = 2
+): void {
+  const frameMat = makeMat(0xfffdf7, 0.5);
+  const paneMat = isNight
+    ? makeEmissiveMat(0xfde68a, 0xfbbf24, 1.15)
+    : getGlassMaterial(0x7dd3fc);
+  for (let i = 0; i < count; i++) {
+    const x = count === 1 ? 0 : -width / 2 + (width * (i + 0.5)) / count;
+    addPart(parent, SHARED_BOX, frameMat, x, y, z, 0.24, 0.3, 0.04, false);
+    addPart(parent, SHARED_BOX, paneMat, x, y, z + 0.015, 0.18, 0.24, 0.03, false);
+    addPart(parent, SHARED_BOX, frameMat, x, y, z + 0.03, 0.03, 0.24, 0.02, false);
+  }
+}
+
+/** Cerca baixa de madeira ao redor da atração (frente aberta p/ a fila). */
+function addPerimeterFence(parent: THREE.Object3D, w: number, h: number): void {
+  const postMat = makeMat(0x9a6332, 0.8);
+  const railMat = makeMat(0xb77942, 0.8);
+  const hw = w / 2 - 0.04, hh = h / 2 - 0.04;
+  const sides: Array<[number, number, number, number]> = [
+    [-hw, -hh, hw, -hh], [-hw, -hh, -hw, hh], [hw, -hh, hw, hh],
+  ];
+  for (const [x1, z1, x2, z2] of sides) {
+    const len = Math.hypot(x2 - x1, z2 - z1);
+    const posts = Math.max(2, Math.round(len * 2.4));
+    for (let i = 0; i <= posts; i++) {
+      const t = i / posts;
+      addPart(parent, SHARED_BOX, postMat, x1 + (x2 - x1) * t, 0.17, z1 + (z2 - z1) * t,
+        0.06, 0.34, 0.06, false);
+    }
+    const rail = addPart(parent, SHARED_BOX, railMat, (x1 + x2) / 2, 0.3, (z1 + z2) / 2,
+      Math.abs(x2 - x1) || 0.05, 0.05, Math.abs(z2 - z1) || 0.05, false);
+    rail.castShadow = false;
+  }
 }
 
 function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group {
@@ -1175,6 +1239,76 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
     }
   }
 
+  // Acabamento genérico por categoria: luzinhas e janelas nas lojas,
+  // cerca nas atrações grandes — detalhe que lê de longe sem custo alto.
+  if (isShopKind(kind)) {
+    addStringLights(content, Math.min(w, 1.6), 0.86, h * 0.5 - 0.02, isNight, Math.floor(idHash01(b.id, 9) * 5));
+    addWindows(content, 0.62, 0.46, 0.385, isNight, 2);
+    // Placa com o nome da loja
+    const signText: Partial<Record<BuildingKind, string>> = {
+      food_stall: 'LANCHES', drink_stall: 'BEBIDAS', ice_cream_stall: 'SORVETE',
+      souvenir_shop: 'LOJA', pizzeria: 'PIZZA',
+    };
+    const st = signText[kind];
+    if (st) addSignPlane(content, st, '#FFF7E6', '#B45309', 0, 0.72, h * 0.5 + 0.005, 0.62, 0.15);
+  } else if (isRideKind(kind) && w >= 2 && h >= 2) {
+    addPerimeterFence(content, w, h);
+    addStringLights(content, Math.min(w, 2.2), 1.02, h * 0.5 - 0.03, isNight, Math.floor(idHash01(b.id, 11) * 5));
+  }
+  if (kind === 'entrance') {
+    addStringLights(content, 0.95, 1.3, 0.17, isNight, 1);
+    // Bandeirinhas nos pilares
+    for (const sx of [-0.36, 0.36]) {
+      addPart(content, SHARED_CYL, makeMat(0x64748b, 0.4, 0.5), sx, 1.32, 0, 0.03, 0.5, 0.03, false);
+      const flag = addPart(content, SHARED_CONE, makeMat(sx < 0 ? 0xe54d3c : 0xf2a922, 0.55),
+        sx + (sx < 0 ? -0.11 : 0.11), 1.48, 0, 0.22, 0.3, 0.03, false);
+      flag.rotation.z = sx < 0 ? Math.PI / 2 : -Math.PI / 2;
+    }
+  }
+  if (kind === 'park_tree' || kind === 'cherry_tree') {
+    // Frutinhas/flores pontilhando a copa
+    const dotMat = makeMat(kind === 'cherry_tree' ? 0xfff1f2 : 0xef4444, 0.45);
+    for (let i = 0; i < 7; i++) {
+      const a = idHash01(b.id, 30 + i) * Math.PI * 2;
+      const r = 0.3 + idHash01(b.id, 40 + i) * 0.14;
+      addPart(content, SHARED_SPHERE, dotMat, Math.cos(a) * r,
+        0.72 + idHash01(b.id, 50 + i) * 0.34, Math.sin(a) * r, 0.06, 0.06, 0.06, false);
+    }
+    // Canteiro de pedrinhas ao pé da árvore
+    for (let i = 0; i < 5; i++) {
+      const a = (i / 5) * Math.PI * 2 + idHash01(b.id, 60);
+      addPart(content, SHARED_ROCK, makeMat(0xb8b0a0, 0.95), Math.cos(a) * 0.3, 0.05,
+        Math.sin(a) * 0.3, 0.14, 0.1, 0.14, false);
+    }
+  }
+  if (kind === 'flower_bed') {
+    // Folhagem entre as flores
+    for (let i = 0; i < 6; i++) {
+      const fx = -0.26 + idHash01(b.id, 70 + i) * 0.52;
+      const fz = -0.26 + idHash01(b.id, 80 + i) * 0.52;
+      addPart(content, SHARED_SPHERE, makeMat(shadeColor(0x16a34a, (i % 3) - 1), 0.9),
+        fx, 0.27, fz, 0.13, 0.09, 0.13, false);
+    }
+  }
+  if (kind === 'bench') {
+    // Ripas do assento/encosto
+    for (let i = 0; i < 3; i++) {
+      addPart(content, SHARED_BOX, makeMat(0xa56a38, 0.8), 0, 0.245, -0.09 + i * 0.09, 0.68, 0.025, 0.055, false);
+    }
+  }
+  if (kind === 'fountain' || kind === 'light_fountain') {
+    // Jato central translúcido
+    const jet = addPart(content, SHARED_CONE, getGlassMaterial(0xbae6fd), 0, 0.72, 0, 0.3, 0.55, 0.3, false);
+    jet.castShadow = false;
+  }
+  if (kind === 'garden_gazebo') {
+    addStringLights(content, 0.85, 0.94, 0.34, isNight, 2);
+    addPart(content, SHARED_BOX, makeMat(0xb77942, 0.8), 0, 0.22, 0, 0.55, 0.08, 0.3, false);
+  }
+  if (kind === 'park_arch') {
+    addStringLights(content, 0.85, 1.16, 0.12, isNight, 3);
+  }
+
   root.traverse((obj) => {
     obj.userData.buildingId = b.id;
   });
@@ -1235,6 +1369,23 @@ interface FireworkParticle {
   age: number;
   life: number;
   active: boolean;
+}
+
+let contactShadowMat: THREE.MeshBasicMaterial | null = null;
+/** Sombra de contato (blob) sob atores: ancora no chão sem custo de shadow map. */
+function addContactShadow(parent: THREE.Object3D, r = 0.17): void {
+  if (!contactShadowMat) {
+    contactShadowMat = new THREE.MeshBasicMaterial({
+      color: 0x1a2e1a, transparent: true, opacity: 0.28, depthWrite: false,
+    });
+    SHARED_MATERIALS.add(contactShadowMat);
+  }
+  const m = new THREE.Mesh(SHARED_CIRCLE, contactShadowMat);
+  m.rotation.x = -Math.PI / 2;
+  m.position.y = 0.015;
+  m.scale.set(r * 2, r * 2, 1);
+  m.renderOrder = 1;
+  parent.add(m);
 }
 
 export class ParkScene3D {
@@ -1599,6 +1750,11 @@ export class ParkScene3D {
       [34, -2, 14, 3.4],
       [-12, 34, 18, 4.0],
     ];
+    // Margens de areia dos lagos
+    const sandMat = makeMat(0xe8d9ae, 0.95);
+    addPart(this.backdropGroup, SHARED_BOX, sandMat, 23.6, -0.55, 12, 1.2, 0.07, 34, false);
+    addPart(this.backdropGroup, SHARED_BOX, sandMat, 12, -0.56, 25.6, 30, 0.07, 1.2, false);
+
     hills.forEach(([hx, hz, rad, ht], idx) => {
       addPart(
         this.backdropGroup,
@@ -1612,7 +1768,53 @@ export class ParkScene3D {
         rad,
         false
       );
+      // Capuz de neve nas montanhas mais altas
+      if (ht > 5) {
+        addPart(this.backdropGroup, SHARED_CONE, makeMat(0xf4f9ff, 0.85),
+          hx, -0.55 + ht * 0.86, hz, rad * 0.3, ht * 0.3, rad * 0.3, false);
+      }
     });
+
+    // Floresta distante instanciada (1 draw call por parte): anel de
+    // pinheiros ao redor do vale, fora da área jogável.
+    const treeCount = 130;
+    const trunkInst = new THREE.InstancedMesh(SHARED_CYL, makeMat(0x6b4429, 0.95), treeCount);
+    const canopyInst = new THREE.InstancedMesh(SHARED_CONE, makeMat(0x2f7d33, 0.95), treeCount);
+    const canopy2Inst = new THREE.InstancedMesh(SHARED_CONE, makeMat(0x3c9950, 0.95), treeCount);
+    let placed = 0;
+    for (let i = 0; placed < treeCount && i < treeCount * 4; i++) {
+      const a = hash01(i, 21) * Math.PI * 2;
+      const dist = 24 + hash01(i, 23) * 26;
+      const tx = 9 + Math.cos(a) * dist;
+      const tz = 9 + Math.sin(a) * dist;
+      if (tx > 22 && tz > -6 && tz < 30) continue; // não plantar no lago
+      const sc = 1.1 + hash01(i, 25) * 1.5;
+      this.tmpMatrix.makeScale(0.22 * sc, 0.9 * sc, 0.22 * sc);
+      this.tmpMatrix.setPosition(tx, -0.55 + 0.45 * sc, tz);
+      trunkInst.setMatrixAt(placed, this.tmpMatrix);
+      this.tmpMatrix.makeScale(1.5 * sc, 2.2 * sc, 1.5 * sc);
+      this.tmpMatrix.setPosition(tx, -0.55 + (0.9 + 1.0) * sc, tz);
+      canopyInst.setMatrixAt(placed, this.tmpMatrix);
+      this.tmpMatrix.makeScale(1.0 * sc, 1.6 * sc, 1.0 * sc);
+      this.tmpMatrix.setPosition(tx, -0.55 + (0.9 + 2.0) * sc, tz);
+      canopy2Inst.setMatrixAt(placed, this.tmpMatrix);
+      placed++;
+    }
+    trunkInst.count = canopyInst.count = canopy2Inst.count = placed;
+    this.backdropGroup.add(trunkInst, canopyInst, canopy2Inst);
+
+    // Pedras espalhadas pelo vale
+    const rockInst = new THREE.InstancedMesh(SHARED_ROCK, makeMat(0xa8a29a, 0.95), 36);
+    for (let i = 0; i < 36; i++) {
+      const a = hash01(i, 31) * Math.PI * 2;
+      const dist = 17 + hash01(i, 33) * 22;
+      const sc = 0.5 + hash01(i, 35) * 1.3;
+      this.tmpMatrix.makeRotationY(hash01(i, 37) * Math.PI);
+      this.tmpMatrix.scale(this.tmpVec3.set(sc, sc * 0.7, sc));
+      this.tmpMatrix.setPosition(9 + Math.cos(a) * dist, -0.5, 9 + Math.sin(a) * dist);
+      rockInst.setMatrixAt(i, this.tmpMatrix);
+    }
+    this.backdropGroup.add(rockInst);
   }
 
   private initNightLights(): void {
@@ -2676,6 +2878,14 @@ export class ParkScene3D {
         const armR = addPart(grp, SHARED_BOX, makeMat(roleColor), 0.13, 0.24, 0, 0.06, 0.18, 0.06, false);
         addPart(grp, SHARED_SPHERE, makeMat(0xfde68a), 0, 0.44, 0, 0.18, 0.18, 0.18, false);
         addPart(grp, SHARED_CYL, makeMat(roleColor), 0, 0.54, 0, 0.21, 0.08, 0.21, false);
+        addPart(grp, SHARED_BOX, makeMat(roleColor), 0, 0.51, 0.1, 0.16, 0.03, 0.1, false); // aba do boné
+        addPart(grp, SHARED_BOX, makeMat(0x111827), -0.05, 0.015, 0.03, 0.08, 0.03, 0.12, false);
+        addPart(grp, SHARED_BOX, makeMat(0x111827), 0.05, 0.015, 0.03, 0.08, 0.03, 0.12, false);
+        // Ferramenta por função: vassoura / chave / prancheta
+        const toolColor = s.role === 'janitor' ? 0xd99b52 : s.role === 'mechanic' ? 0x94a3b8 : 0xf8fafc;
+        const tool = addPart(grp, SHARED_BOX, makeMat(toolColor, 0.5), 0.16, 0.2, 0.05, 0.04, 0.3, 0.04, false);
+        tool.rotation.z = 0.35;
+        addContactShadow(grp, 0.16);
         grp.traverse((o) => {
           o.userData.staffId = s.id;
         });
@@ -2723,11 +2933,31 @@ export class ParkScene3D {
         const snack = addPart(grp, SHARED_CYL, makeMat(0xf59e0b), 0.13, 0.18, 0.07, 0.07, 0.09, 0.07, false);
         snack.visible = false;
         addPart(grp, SHARED_SPHERE, makeMat(skin), 0, 0.42, 0, 0.16, 0.16, 0.16, false);
-        addPart(grp, SHARED_SPHERE, makeMat(hair), 0, 0.48, -0.02, 0.15, 0.1, 0.15, false);
+        // Olhos + estilo de cabelo determinístico por visitante
+        addPart(grp, SHARED_SPHERE, makeMat(0x1f2937), -0.035, 0.435, 0.075, 0.025, 0.025, 0.025, false);
+        addPart(grp, SHARED_SPHERE, makeMat(0x1f2937), 0.035, 0.435, 0.075, 0.025, 0.025, 0.025, false);
+        const hairStyle = Math.floor(idHash01(v.id, 13) * 4);
+        if (hairStyle === 0) {
+          addPart(grp, SHARED_SPHERE, makeMat(hair), 0, 0.48, -0.02, 0.15, 0.1, 0.15, false);
+        } else if (hairStyle === 1) {
+          addPart(grp, SHARED_CYL, makeMat(hair), 0, 0.5, 0, 0.17, 0.07, 0.17, false);
+          addPart(grp, SHARED_BOX, makeMat(hair), 0, 0.48, 0.1, 0.15, 0.03, 0.08, false); // boné
+        } else if (hairStyle === 2) {
+          addPart(grp, SHARED_SPHERE, makeMat(hair), 0, 0.52, -0.05, 0.11, 0.11, 0.11, false); // coque
+          addPart(grp, SHARED_SPHERE, makeMat(hair), 0, 0.47, -0.02, 0.15, 0.09, 0.15, false);
+        } else {
+          addPart(grp, SHARED_BOX, makeMat(hair), 0, 0.4, -0.07, 0.15, 0.24, 0.06, false); // cabelo longo
+          addPart(grp, SHARED_SPHERE, makeMat(hair), 0, 0.48, -0.01, 0.15, 0.1, 0.15, false);
+        }
+        addPart(grp, SHARED_BOX, makeMat(0xf8fafc), -0.045, 0.015, 0.03, 0.075, 0.03, 0.11, false);
+        addPart(grp, SHARED_BOX, makeMat(0xf8fafc), 0.045, 0.015, 0.03, 0.075, 0.03, 0.11, false);
+        addContactShadow(grp, 0.15);
 
         const balloon = new THREE.Group();
         addPart(balloon, SHARED_CYL, makeMat(0xe5e7eb), 0.14, 0.48, 0, 0.012, 0.42, 0.012, false);
-        addPart(balloon, SHARED_SPHERE, makeMat(0xec4899), 0.14, 0.72, 0, 0.16, 0.19, 0.16, false);
+        addPart(balloon, SHARED_SPHERE,
+          makeMat(STRING_LIGHT_COLORS[Math.floor(idHash01(v.id, 17) * STRING_LIGHT_COLORS.length)], 0.35),
+          0.14, 0.72, 0, 0.16, 0.19, 0.16, false);
         balloon.visible = false;
         grp.add(balloon);
 
@@ -2754,7 +2984,10 @@ export class ParkScene3D {
         };
         this.visitorMeshes.set(v.id, entry);
       }
-      if (entry.balloon) entry.balloon.visible = v.hasBalloon;
+      if (entry.balloon) {
+        entry.balloon.visible = v.hasBalloon;
+        entry.balloon.rotation.z = Math.sin(timeSec * 2.2 + v.x) * 0.12;
+      }
       if (entry.umbrella) entry.umbrella.visible = isRain && v.hasUmbrella;
       if (entry.needBubble) {
         const mat = this.getNeedSpriteMaterial(v.urgentNeed);
