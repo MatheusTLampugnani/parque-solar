@@ -710,6 +710,7 @@ export class ParkSimulation {
       serviceUpgrades: { ...this.serviceUpgrades },
       research: { ...this.research },
       parkStars: this.parkStars,
+      parkRating: Math.round(this.cachedRating),
       prestigeCount: this.prestigeCount,
       eventBonusDayUntil: this.eventBonusDayUntil,
       staff: this.staff.map((s) => ({

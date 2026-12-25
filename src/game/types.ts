@@ -498,6 +498,8 @@ export interface SaveDataV3 {
   serviceUpgrades?: ServiceUpgrades;
   research?: ParkResearchState;
   parkStars?: number;
+  /** Nota do parque (0-100) no momento do save, para a tela de slots. */
+  parkRating?: number;
   prestigeCount?: number;
   eventBonusDayUntil?: number;
   staff?: Array<{
