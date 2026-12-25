@@ -2347,6 +2347,7 @@ export default function App() {
         role="application"
         aria-label="Área do parque 3D. WASD ou setas movem a câmera, Espaço pausa o tempo, B troca a categoria de construção, Tab navega pelos painéis."
       />
+      <div className="park-vignette" aria-hidden="true" />
 
       {/* Status discreto: velocidade/pausa, offline/online e atualização.
           aria-live anuncia mudanças sem roubar o foco. */}

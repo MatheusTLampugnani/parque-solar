@@ -1451,6 +1451,9 @@ export class ParkScene3D {
   // Ghost de construção persistente (materiais criados uma vez).
   private ghostBox: THREE.Mesh;
   private ghostArrow: THREE.Mesh;
+  private ghostEdges: THREE.LineSegments;
+  private ghostTiles: THREE.Mesh[] = [];
+  private selectionOuter: THREE.Mesh;
 
   private lastPlotHash = Number.NaN;
   private lastPlotSelectedId = '';
@@ -1463,6 +1466,7 @@ export class ParkScene3D {
 
   // Qualidade adaptativa (FPS médio -> pixelRatio/sombras, com histerese).
   private qualityLevel: QualityLevel = 'high';
+  private cloudTierCount = 9;
   private readonly isSmallScreen: boolean;
   private frameDt = 1 / 60;
   private lastRenderNow = 0;
@@ -1627,6 +1631,35 @@ export class ParkScene3D {
     this.ghostArrow.renderOrder = 5;
     this.ghostArrow.visible = false;
     this.ghostGroup.add(this.ghostArrow);
+    // Contorno nítido do ghost + grade de tiles do footprint.
+    this.ghostEdges = new THREE.LineSegments(
+      new THREE.EdgesGeometry(SHARED_BOX),
+      new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.9 })
+    );
+    this.ghostEdges.renderOrder = 6;
+    this.ghostEdges.visible = false;
+    this.ghostGroup.add(this.ghostEdges);
+    for (let i = 0; i < 16; i++) {
+      const tile = new THREE.Mesh(
+        SHARED_BOX,
+        new THREE.MeshBasicMaterial({ color: 0x22c55e, transparent: true, opacity: 0.35, depthWrite: false })
+      );
+      tile.scale.set(0.92, 0.04, 0.92);
+      tile.renderOrder = 4;
+      tile.visible = false;
+      this.ghostGroup.add(tile);
+      this.ghostTiles.push(tile);
+    }
+    this.selectionOuter = new THREE.Mesh(
+      new THREE.RingGeometry(0.58, 0.63, 36),
+      new THREE.MeshBasicMaterial({
+        color: 0xfacc15, transparent: true, opacity: 0.85, side: THREE.DoubleSide, depthWrite: false,
+      })
+    );
+    this.selectionOuter.rotation.x = -Math.PI / 2;
+    this.selectionOuter.position.y = 0.055;
+    this.selectionOuter.visible = false;
+    this.scene.add(this.selectionOuter);
   }
 
   public getQualityLevel(): QualityLevel {
@@ -1639,7 +1672,7 @@ export class ParkScene3D {
 
   private qualityPixelRatio(): number {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    const cap = this.qualityLevel === 'high' ? 2 : this.qualityLevel === 'medium' ? 1.5 : 1;
+    const cap = this.qualityLevel === 'high' ? 2.25 : this.qualityLevel === 'medium' ? 1.75 : 1.15;
     return Math.min(dpr, cap);
   }
 
@@ -1665,6 +1698,12 @@ export class ParkScene3D {
         this.sunLight.shadow.map.dispose();
         this.sunLight.shadow.map = null;
       }
+    }
+    // Tiers também cortam enfeite: nuvens, estrelas e raio da sombra.
+    this.sunLight.shadow.radius = level === 'high' ? 2.6 : level === 'medium' ? 1.8 : 1;
+    this.cloudTierCount = level === 'high' ? 9 : level === 'medium' ? 6 : 3;
+    if (this.starPoints) {
+      this.starPoints.geometry.setDrawRange(0, level === 'high' ? 420 : level === 'medium' ? 260 : 120);
     }
     this.onQualityChange?.(level);
   }
@@ -1890,7 +1929,7 @@ export class ParkScene3D {
           if (this.fireworkPool.length >= MAX_FIREWORK_PARTICLES) return;
           const mesh = new THREE.Mesh(
             SHARED_SPHERE,
-            new THREE.MeshBasicMaterial({ transparent: true, opacity: 1 })
+            new THREE.MeshBasicMaterial({ transparent: true, opacity: 1, blending: THREE.AdditiveBlending, depthWrite: false })
           );
           mesh.visible = false;
           this.fxGroup.add(mesh);
@@ -2285,7 +2324,7 @@ export class ParkScene3D {
     for (let i = 0; i < this.cloudsGroup.children.length; i++) {
       const c = this.cloudsGroup.children[i];
       c.position.x = ((-24 + i * 7 + timeSec * (isRain ? 0.9 : 0.35)) % 58) - 20;
-      c.visible = nightFactor < 0.85;
+      c.visible = nightFactor < 0.85 && i < this.cloudTierCount;
       // Tingimento por horário/clima sem alocar: reusa colTmpB.
       this.colTmpB.setHex(isRain ? 0x8fa3b5 : 0xffffff)
         .lerp(this.colTmpA.setHex(0xffc9a3), sunsetFactor * 0.65)
@@ -2629,7 +2668,7 @@ export class ParkScene3D {
     return entry;
   }
 
-  private syncBuildings(sim: ParkSimulation, isNight: boolean): void {
+  private syncBuildings(sim: ParkSimulation, isNight: boolean, timeSec = 0): void {
     const activeIds = this.activeBuildingIds;
     activeIds.clear();
     const rebuildAllNight = isNight !== this.wasNight;
@@ -2814,6 +2853,17 @@ export class ParkScene3D {
       }
     } else {
       this.selectionRing.visible = false;
+    }
+    // Anel externo pulsante acompanha o anel de seleção.
+    this.selectionOuter.visible = this.selectionRing.visible;
+    if (this.selectionOuter.visible) {
+      const pulse = 1 + Math.sin(timeSec * 4.2) * 0.07;
+      this.selectionOuter.position.copy(this.selectionRing.position);
+      this.selectionOuter.scale.set(
+        this.selectionRing.scale.x * pulse, this.selectionRing.scale.y * pulse, 1
+      );
+      (this.selectionOuter.material as THREE.MeshBasicMaterial).opacity =
+        0.55 + 0.3 * Math.sin(timeSec * 4.2);
     }
   }
 
@@ -3041,14 +3091,29 @@ export class ParkScene3D {
     });
   }
 
+  private syncGhostEdges(box: THREE.Mesh): void {
+    this.ghostEdges.position.copy(box.position);
+    this.ghostEdges.scale.copy(box.scale);
+    (this.ghostEdges.material as THREE.LineBasicMaterial).color
+      .copy((box.material as THREE.MeshBasicMaterial).color)
+      .lerp(new THREE.Color(0xffffff), 0.45);
+    this.ghostEdges.visible = true;
+    for (const t of this.ghostTiles) t.visible = false;
+  }
+
   private syncGhost(sim: ParkSimulation, opts: Render3DOptions): void {
     const { tool, hoverTile, movingBuildingId, placementRotation } = opts;
     const box = this.ghostBox;
     const arrow = this.ghostArrow;
     const boxMat = box.material as THREE.MeshBasicMaterial;
     arrow.visible = false;
+    const hideGhostExtras = (): void => {
+      this.ghostEdges.visible = false;
+      for (const t of this.ghostTiles) t.visible = false;
+    };
     if (!hoverTile || tool === 'select') {
       box.visible = false;
+      hideGhostExtras();
       return;
     }
 
@@ -3058,6 +3123,7 @@ export class ParkScene3D {
       box.position.set(hoverTile.x + 0.5, 0.15, hoverTile.y + 0.5);
       box.scale.set(0.95, 0.25, 0.95);
       box.visible = true;
+      this.syncGhostEdges(box);
       return;
     }
 
@@ -3068,6 +3134,7 @@ export class ParkScene3D {
       box.position.set(hoverTile.x + 0.5, 0.08, hoverTile.y + 0.5);
       box.scale.set(0.94, 0.1, 0.94);
       box.visible = true;
+      this.syncGhostEdges(box);
       return;
     }
 
@@ -3095,6 +3162,7 @@ export class ParkScene3D {
 
     if (!kind) {
       box.visible = false;
+      hideGhostExtras();
       return;
     }
 
@@ -3103,6 +3171,18 @@ export class ParkScene3D {
     box.position.set(hoverTile.x + width * 0.5, 0.45, hoverTile.y + height * 0.5);
     box.scale.set(width * 0.94, 0.85, height * 0.94);
     box.visible = true;
+    this.syncGhostEdges(box);
+    // Grade de tiles: cada célula do footprint acende verde/vermelha.
+    let ti = 0;
+    for (let gy = 0; gy < height && ti < this.ghostTiles.length; gy++) {
+      for (let gx = 0; gx < width && ti < this.ghostTiles.length; gx++, ti++) {
+        const tile = this.ghostTiles[ti];
+        tile.position.set(hoverTile.x + gx + 0.5, 0.04, hoverTile.y + gy + 0.5);
+        (tile.material as THREE.MeshBasicMaterial).color.setHex(valid ? 0x22c55e : 0xef4444);
+        tile.visible = true;
+      }
+    }
+    for (; ti < this.ghostTiles.length; ti++) this.ghostTiles[ti].visible = false;
 
     // Directional front arrow
     let ox = 0;
@@ -3132,7 +3212,7 @@ export class ParkScene3D {
       return;
     }
     // Aloca as luzes às fontes mais perto da câmera (top-K sem alocação).
-    const limit = this.qualityLevel === 'low' ? 4 : MAX_NIGHT_LIGHTS;
+    const limit = this.qualityLevel === 'low' ? 4 : this.qualityLevel === 'medium' ? 6 : MAX_NIGHT_LIGHTS;
     for (let i = 0; i < MAX_NIGHT_LIGHTS; i++) {
       this.nightLightSrc[i] = null;
       this.nightLightDist[i] = Number.POSITIVE_INFINITY;
@@ -3240,7 +3320,7 @@ export class ParkScene3D {
       b.vy -= 3.8 * dt;
       const ratio = 1 - b.age / b.life;
       (b.mesh.material as THREE.MeshBasicMaterial).opacity = Math.max(0, ratio);
-      b.mesh.scale.setScalar(0.08 + 0.14 * ratio);
+      b.mesh.scale.set(0.1 + 0.12 * ratio, 0.16 + 0.3 * ratio, 0.1 + 0.12 * ratio);
     }
   }
 
@@ -3250,10 +3330,11 @@ export class ParkScene3D {
    * por partícula. O teto da simulação (~140) fica abaixo do pool.
    */
   private syncParticles(sim: ParkSimulation): void {
-    const count = Math.min(sim.particles.length, MAX_FX_PARTICLES);
+    const tierCap = this.qualityLevel === 'low' ? 80 : this.qualityLevel === 'medium' ? 120 : MAX_FX_PARTICLES;
+    const count = Math.min(sim.particles.length, tierCap);
     while (this.particlePool.length < count) {
       const m = new THREE.Mesh(
-        SHARED_SPHERE,
+        SHARED_BOX,
         new THREE.MeshBasicMaterial({ transparent: true })
       );
       m.visible = false;
@@ -3272,7 +3353,8 @@ export class ParkScene3D {
       mat.color.set(p.color);
       mat.opacity = life * 0.85;
       const sz = Math.max(0.05, p.size * 0.04 * life);
-      m.scale.set(sz, sz, sz);
+      m.scale.set(sz, sz * 0.45, sz * 0.8);
+      m.rotation.set(p.age * 7 + i, p.age * 9 + i * 1.7, p.age * 5);
       m.position.set(p.gridX, Math.max(0.12, p.z * 0.03), p.gridY);
       m.visible = true;
     }
@@ -3295,7 +3377,10 @@ export class ParkScene3D {
         g.font = '800 28px "Plus Jakarta Sans", sans-serif';
         g.textAlign = 'center';
         g.textBaseline = 'middle';
-        g.lineWidth = 6;
+        g.lineWidth = 9;
+        g.strokeStyle = 'rgba(43, 42, 39, 0.88)';
+        g.strokeText(ft.text, 128, 34);
+        g.lineWidth = 5;
         g.strokeStyle = 'rgba(255, 253, 247, 0.95)';
         g.strokeText(ft.text, 128, 32);
         g.fillStyle = ft.color;
@@ -3403,7 +3488,7 @@ export class ParkScene3D {
     this.syncTerrain(sim);
     this.syncPaths(sim);
     this.syncTrees(sim);
-    this.syncBuildings(sim, isNight);
+    this.syncBuildings(sim, isNight, opts.timeSec);
     this.syncActorsAndLitter(sim, opts.timeSec);
     this.syncNightLights(sim);
     this.syncRain(sim, opts.camera, this.frameDt);
@@ -3493,6 +3578,8 @@ export class ParkScene3D {
     // Pools (partículas/fogos/ghost/rings) estão na cena: dispose recursivo
     // libera materiais próprios e preserva geometrias/materiais compartilhados.
     this.disposeObject3D(this.scene);
+    this.scene.environment?.dispose();
+    this.scene.environment = null;
     this.particlePool.length = 0;
     this.fireworkPool.length = 0;
     for (const mat of this.badgeSpriteMats.values()) {
@@ -3591,7 +3678,8 @@ function ensureThumbRenderer(): {
       });
       thumbRenderer.setSize(96, 96, false);
       thumbRenderer.toneMapping = THREE.ACESFilmicToneMapping;
-      thumbRenderer.toneMappingExposure = 1.12;
+      thumbRenderer.toneMappingExposure = 1.15;
+      thumbRenderer.outputColorSpace = THREE.SRGBColorSpace;
 
       thumbScene = new THREE.Scene();
       const hemi = new THREE.HemisphereLight(0xfffaf0, 0x6b7280, 1.1);
