@@ -601,6 +601,811 @@ function addPerimeterFence(parent: THREE.Object3D, w: number, h: number): void {
   }
 }
 
+/* ------------------------------------------------------------------ */
+/* Modelagem detalhada (rodada de modelagem)                           */
+/*                                                                     */
+/* Camada de detalhe sobre os modelos base: estrutura, assentos,       */
+/* sinalização e acabamento por kind. Partes marcadas como "fine"      */
+/* somem no tier baixo (LOD simples, sem rebuild) e partes "anim_*"    */
+/* são animadas no syncBuildings a partir de userData.                 */
+/* ------------------------------------------------------------------ */
+
+/** Parte fina de detalhe: escondida no tier baixo. */
+function finePart(
+  parent: THREE.Object3D, geo: THREE.BufferGeometry, mat: THREE.Material,
+  x: number, y: number, z: number, sx = 1, sy = 1, sz = 1
+): THREE.Mesh {
+  const m = addPart(parent, geo, mat, x, y, z, sx, sy, sz, false);
+  m.userData.fineDetail = true;
+  return m;
+}
+
+/** Viga cilíndrica entre dois pontos (treliças, cabos, trilhos, galhos). */
+function beam(
+  parent: THREE.Object3D, mat: THREE.Material,
+  x1: number, y1: number, z1: number, x2: number, y2: number, z2: number,
+  thickness = 0.045, fine = false
+): THREE.Mesh {
+  const a = new THREE.Vector3(x1, y1, z1);
+  const b = new THREE.Vector3(x2, y2, z2);
+  const dir = b.clone().sub(a);
+  const len = Math.max(0.001, dir.length());
+  const m = new THREE.Mesh(SHARED_CYL, mat);
+  m.position.copy(a).add(b).multiplyScalar(0.5);
+  m.scale.set(thickness, len, thickness);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
+  m.castShadow = thickness >= 0.05;
+  if (fine) m.userData.fineDetail = true;
+  parent.add(m);
+  return m;
+}
+
+/** Passageiro simples sentado: tronco + cabeça (lê como gente de longe). */
+function addRider(
+  parent: THREE.Object3D, x: number, y: number, z: number, seed: number, fine = true
+): void {
+  const shirts = [0xef4444, 0x38bdf8, 0xf59e0b, 0x22c55e, 0xa855f7, 0xf472b6];
+  const skins = [0xf2c49b, 0xd99e6a, 0xa96b3f, 0x7c4a26];
+  const add = fine ? finePart : addPart;
+  add(parent, SHARED_BOX, makeMat(shirts[seed % shirts.length], 0.8), x, y, z, 0.11, 0.16, 0.09);
+  add(parent, SHARED_SPHERE, makeMat(skins[seed % skins.length], 0.7), x, y + 0.14, z, 0.1, 0.1, 0.1);
+}
+
+/** Fileira de lâmpadas seguindo uma linha (com halo único à noite). */
+function bulbLine(
+  parent: THREE.Object3D, x1: number, y1: number, z1: number,
+  x2: number, y2: number, z2: number, n: number, isNight: boolean, seed = 0
+): void {
+  for (let i = 0; i < n; i++) {
+    const t = n === 1 ? 0.5 : i / (n - 1);
+    const color = STRING_LIGHT_COLORS[(i + seed) % STRING_LIGHT_COLORS.length];
+    finePart(parent, SHARED_SPHERE,
+      isNight ? makeEmissiveMat(color, color, 1.7) : makeMat(color, 0.4),
+      x1 + (x2 - x1) * t, y1 + (y2 - y1) * t, z1 + (z2 - z1) * t, 0.065, 0.065, 0.065);
+  }
+}
+
+/** Anel de lâmpadas ao redor de um eixo vertical. */
+function bulbRing(
+  parent: THREE.Object3D, radius: number, y: number, n: number, isNight: boolean, seed = 0
+): void {
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2;
+    const color = STRING_LIGHT_COLORS[(i + seed) % STRING_LIGHT_COLORS.length];
+    finePart(parent, SHARED_SPHERE,
+      isNight ? makeEmissiveMat(color, color, 1.7) : makeMat(color, 0.4),
+      Math.cos(a) * radius, y, Math.sin(a) * radius, 0.065, 0.065, 0.065);
+  }
+}
+
+/** Entrada da atração: portalzinho + placa + cordões de fila na frente (+z). */
+function addRideEntrance(
+  content: THREE.Group, w: number, h: number, label: string, accent: number, isNight: boolean
+): void {
+  const z = h / 2 - 0.06;
+  const postMat = makeMat(0x475569, 0.45, 0.4);
+  const accentMat = makeMat(accent, 0.5);
+  for (const sx of [-0.34, 0.34]) {
+    addPart(content, SHARED_CYL, postMat, sx, 0.34, z, 0.06, 0.68, 0.06, false);
+    finePart(content, SHARED_SPHERE,
+      isNight ? makeEmissiveMat(0xfde68a, 0xfbbf24, 1.4) : makeMat(0xfde68a, 0.4),
+      sx, 0.72, z, 0.09, 0.09, 0.09);
+  }
+  addPart(content, SHARED_BOX, accentMat, 0, 0.66, z, 0.84, 0.16, 0.07, false);
+  addSignPlane(content, label, '#FFF7E6', '#7C2D12', 0, 0.66, z + 0.045, 0.78, 0.14);
+  // Cordões de fila (postes + corda vermelha) dos dois lados da entrada
+  const ropeMat = makeMat(0xdc2626, 0.7);
+  for (const sx of [-0.62, 0.62]) {
+    if (Math.abs(sx) > w / 2 - 0.12) continue;
+    for (let i = 0; i < 3; i++) {
+      const pz = z - i * 0.34;
+      finePart(content, SHARED_CYL, postMat, sx, 0.16, pz, 0.04, 0.32, 0.04);
+      if (i < 2) {
+        beam(content, ropeMat, sx, 0.3, pz, sx, 0.24, pz - 0.17, 0.022, true);
+        beam(content, ropeMat, sx, 0.24, pz - 0.17, sx, 0.3, pz - 0.34, 0.022, true);
+      }
+    }
+  }
+}
+
+/** Plataforma de embarque com borda listrada de segurança. */
+function addPlatformEdge(content: THREE.Group, w: number, h: number, accent: number): void {
+  const edgeMat = makeMat(accent, 0.6);
+  const stripeMat = makeMat(0xfffdf7, 0.6);
+  const hw = w * 0.47, hh = h * 0.47;
+  addPart(content, SHARED_BOX, edgeMat, 0, 0.1, hh, w * 0.94, 0.05, 0.07, false);
+  addPart(content, SHARED_BOX, edgeMat, 0, 0.1, -hh, w * 0.94, 0.05, 0.07, false);
+  addPart(content, SHARED_BOX, edgeMat, -hw, 0.1, 0, 0.07, 0.05, h * 0.94, false);
+  addPart(content, SHARED_BOX, edgeMat, hw, 0.1, 0, 0.07, 0.05, h * 0.94, false);
+  const n = Math.max(3, Math.round(w * 3));
+  for (let i = 0; i < n; i++) {
+    finePart(content, SHARED_BOX, stripeMat,
+      -hw + ((i + 0.5) / n) * w * 0.94, 0.128, hh, 0.09, 0.012, 0.075);
+  }
+}
+
+/** Encontra grupo nomeado (spin/wheel/swing/gondola) dentro do conteúdo. */
+function findNamed(content: THREE.Group, name: string): THREE.Object3D | null {
+  let found: THREE.Object3D | null = null;
+  content.traverse((o) => { if (!found && o.name === name) found = o; });
+  return found;
+}
+
+/** Marca objeto animável simples (bob/gira/pulsa) p/ o syncBuildings. */
+function markAnim(
+  obj: THREE.Object3D, mode: 'bob' | 'spinY' | 'spinZ' | 'pulse' | 'fall' | 'orbit' | 'sway',
+  amp: number, speed: number, phase = 0
+): void {
+  obj.name = `anim_${mode}`;
+  obj.userData.animMode = mode;
+  obj.userData.animAmp = amp;
+  obj.userData.animSpeed = speed;
+  obj.userData.animPhase = phase;
+  obj.userData.baseX = obj.position.x;
+  obj.userData.baseY = obj.position.y;
+  obj.userData.baseZ = obj.position.z;
+  obj.userData.baseScaleX = obj.scale.x;
+  obj.userData.baseScaleY = obj.scale.y;
+  obj.userData.baseScaleZ = obj.scale.z;
+  obj.userData.baseRotZ = obj.rotation.z;
+}
+
+/** Detalhe de modelagem das atrações (sobre o modelo base de cada kind). */
+function addRideDetails(content: THREE.Group, b: BuildingInstance, isNight: boolean): void {
+  const w = b.width, h = b.height;
+  const steel = makeMat(0x64748b, 0.42, 0.5);
+  const darkSteel = makeMat(0x334155, 0.45, 0.45);
+  const gold = makeMat(0xfacc15, 0.3, 0.45);
+  const white = makeMat(0xfffdf7, 0.55);
+  const spin = findNamed(content, 'spin');
+  const wheel = findNamed(content, 'wheel');
+  const swing = findNamed(content, 'swing');
+  const gondola = findNamed(content, 'gondola');
+
+  switch (b.kind) {
+    case 'carousel': {
+      addPlatformEdge(content, w, h, 0xe54d3c);
+      addRideEntrance(content, w, h, 'CARROSSEL', 0xe54d3c, isNight);
+      if (spin) {
+        // Espelhos/luzes no miolo, saia do telhado e topo com bandeira
+        bulbRing(spin, 0.9, 1.08, 14, isNight, 1);
+        bulbRing(spin, 0.24, 0.95, 8, isNight, 3);
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          finePart(spin, SHARED_BOX, i % 2 ? makeMat(0xe54d3c, 0.55) : white,
+            Math.cos(a) * 0.88, 1.02, Math.sin(a) * 0.88, 0.3, 0.16, 0.04)
+            .rotation.y = -a + Math.PI / 2;
+        }
+        const flag = finePart(spin, SHARED_CONE, makeMat(0xf2a922, 0.55), 0.13, 1.98, 0, 0.26, 0.34, 0.03);
+        flag.rotation.z = -Math.PI / 2;
+        // Cavalinhos: sela, crina, pernas, rabo e sobe/desce alternado
+        let horseIdx = 0;
+        spin.children.forEach((child) => {
+          if (!(child instanceof THREE.Group) || child.position.y < 0.4 || child.position.y > 0.65) return;
+          const saddle = [0xe54d3c, 0x2563eb, 0x9333ea][horseIdx % 3];
+          finePart(child, SHARED_BOX, makeMat(saddle, 0.6), 0, 0.09, -0.01, 0.15, 0.06, 0.14);
+          finePart(child, SHARED_BOX, makeMat(0x7c4d2b, 0.8), 0, 0.17, 0.05, 0.05, 0.14, 0.1);
+          const tail = finePart(child, SHARED_CONE, makeMat(0x7c4d2b, 0.8), 0, 0.02, -0.17, 0.07, 0.2, 0.07);
+          tail.rotation.x = 0.7;
+          for (const lx of [-0.04, 0.04]) for (const lz of [-0.08, 0.08]) {
+            finePart(child, SHARED_BOX, makeMat(0xe7e5e4, 0.7), lx, -0.14, lz, 0.045, 0.16, 0.045);
+          }
+          addRider(child, 0, 0.22, -0.01, horseIdx + 2);
+          markAnim(child, 'bob', 0.07, 2.6, horseIdx * Math.PI);
+          horseIdx++;
+        });
+      }
+      break;
+    }
+    case 'teacups': {
+      addPlatformEdge(content, w, h, 0xa855f7);
+      addRideEntrance(content, w, h, 'XÍCARAS', 0xa855f7, isNight);
+      // Guarda-chuva central sobre o bule + luzes no prato
+      addPart(content, SHARED_CYL, steel, 0, 1.05, 0, 0.05, 0.75, 0.05, false);
+      const umb = addPart(content, SHARED_CONE, makeMat(0xa855f7, 0.55), 0, 1.5, 0, 1.5, 0.42, 1.5);
+      umb.castShadow = true;
+      finePart(content, SHARED_SPHERE, gold, 0, 1.76, 0, 0.1, 0.1, 0.1);
+      if (spin) {
+        bulbRing(spin, 0.86, 0.24, 12, isNight, 2);
+        // Bico e alça do bule; xícaras com alça, chá e passageiros, girando
+        const spout = finePart(spin, SHARED_CONE, makeMat(0x14b8a6, 0.5), 0.3, 0.52, 0, 0.12, 0.34, 0.12);
+        spout.rotation.z = -1.0;
+        const handle = finePart(spin, SHARED_TORUS, makeMat(0x0f766e, 0.5), -0.3, 0.5, 0, 0.3, 0.3, 0.3);
+        handle.rotation.y = Math.PI / 2;
+        for (let i = 0; i < 4; i++) {
+          const a = (i * Math.PI) / 2;
+          const cx = Math.cos(a) * 0.56, cz = Math.sin(a) * 0.56;
+          const cup = new THREE.Group();
+          cup.position.set(cx, 0.47, cz);
+          finePart(cup, SHARED_CYL, makeMat(0x92400e, 0.35), 0, 0, 0, 0.3, 0.03, 0.3);
+          const ear = finePart(cup, SHARED_TORUS, white, 0.22, -0.08, 0, 0.18, 0.18, 0.18);
+          ear.rotation.y = Math.PI / 2;
+          addRider(cup, -0.07, 0.1, 0, i + 1);
+          addRider(cup, 0.08, 0.1, 0.05, i + 4);
+          markAnim(cup, 'spinY', 1, i % 2 ? -1.6 : 1.6, i);
+          spin.add(cup);
+        }
+      }
+      break;
+    }
+    case 'ferris_wheel': {
+      addPlatformEdge(content, w, h, 0x2e86de);
+      addRideEntrance(content, w, h, 'RODA-GIGANTE', 0x2e86de, isNight);
+      // Travessas entre as pernas + base de concreto + cabine de comando
+      for (const sx of [-0.54, 0.54]) {
+        beam(content, steel, sx, 0.25, -0.52, sx, 1.15, 0.05, 0.04, true);
+        beam(content, steel, sx, 0.25, 0.52, sx, 1.15, -0.05, 0.04, true);
+        addPart(content, SHARED_BOX, makeMat(0xcbd5e1, 0.85), sx, 0.12, -0.55, 0.3, 0.14, 0.3, false);
+        addPart(content, SHARED_BOX, makeMat(0xcbd5e1, 0.85), sx, 0.12, 0.55, 0.3, 0.14, 0.3, false);
+      }
+      beam(content, steel, -0.54, 1.78, 0, 0.54, 1.78, 0, 0.07);
+      addPart(content, SHARED_BOX, getWallMaterial(0xfff7e6), 0.72, 0.3, 0.72, 0.42, 0.5, 0.42, false);
+      addPart(content, SHARED_BOX, getRoofMaterial(0x2e86de), 0.72, 0.6, 0.72, 0.5, 0.09, 0.5, false);
+      addWindows(content, 0.3, 0.36, 0.94, isNight, 1);
+      if (wheel) {
+        // Anel interno + luzes nos dois aros
+        addPart(wheel, SHARED_TORUS, makeMat(0x93c5fd, 0.4, 0.3), 0, 0, 0, 0.86, 0.86, 0.86, false);
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          const color = STRING_LIGHT_COLORS[i % STRING_LIGHT_COLORS.length];
+          for (const zz of [-0.22, 0.22]) {
+            finePart(wheel, SHARED_SPHERE,
+              isNight ? makeEmissiveMat(color, color, 1.8) : makeMat(color, 0.4),
+              Math.cos(a) * 1.32, Math.sin(a) * 1.32, zz, 0.07, 0.07, 0.07);
+          }
+        }
+        // Cabines: pendurador, vidro, telhado, banco e passageiros
+        let cabIdx = 0;
+        wheel.children.forEach((child) => {
+          if (!child.name.startsWith('cab_')) return;
+          finePart(child, SHARED_BOX, darkSteel, 0, 0.1, -0.22, 0.04, 0.22, 0.04);
+          finePart(child, SHARED_BOX, darkSteel, 0, 0.1, 0.22, 0.04, 0.22, 0.04);
+          finePart(child, SHARED_BOX, getGlassMaterial(0xbae6fd), 0, -0.1, 0.22, 0.26, 0.18, 0.03);
+          finePart(child, SHARED_BOX, getGlassMaterial(0xbae6fd), 0, -0.1, -0.22, 0.26, 0.18, 0.03);
+          const roof = finePart(child, SHARED_CONE, white, 0, 0.12, 0, 0.44, 0.16, 0.56);
+          roof.rotation.y = Math.PI / 4;
+          addRider(child, -0.07, -0.06, 0, cabIdx + 1);
+          addRider(child, 0.08, -0.06, 0.04, cabIdx + 5);
+          cabIdx++;
+        });
+      }
+      break;
+    }
+    case 'bumper_cars': {
+      addRideEntrance(content, w, h, 'BATE-BATE', 0x9333ea, isNight);
+      // Grades laterais, teto com treliça e letreiro neon
+      for (const sx of [-0.86, 0.86]) {
+        for (let i = 0; i < 5; i++) {
+          finePart(content, SHARED_CYL, steel, sx, 0.45, -0.8 + i * 0.4, 0.035, 0.55, 0.035);
+        }
+        beam(content, steel, sx, 0.72, -0.86, sx, 0.72, 0.86, 0.035, true);
+      }
+      bulbLine(content, -0.85, 1.3, 0.9, 0.85, 1.3, 0.9, 9, isNight, 0);
+      addSignPlane(content, 'BATE-BATE', '#3B0764', '#FACC15', 0, 1.02, 0.94, 1.15, 0.24);
+      if (spin) {
+        // Carrinhos com para-choque, encosto, volante, mastro e motorista
+        let carIdx = 0;
+        spin.children.forEach((child) => {
+          if (!(child instanceof THREE.Mesh)) return;
+          const car = new THREE.Group();
+          car.position.copy(child.position);
+          car.rotation.y = -carIdx * (Math.PI / 2) + Math.PI / 2;
+          finePart(car, SHARED_TORUS, makeMat(0x1f2937, 0.8), 0, 0.02, 0, 0.36, 0.36, 0.36)
+            .rotation.x = Math.PI / 2;
+          finePart(car, SHARED_BOX, makeMat(0x1f2937, 0.7), 0, 0.14, -0.13, 0.26, 0.2, 0.07);
+          const wheelM = finePart(car, SHARED_TORUS, darkSteel, 0, 0.16, 0.1, 0.16, 0.16, 0.16);
+          wheelM.rotation.x = 1.1;
+          beam(car, steel, 0, 0.1, -0.16, 0, 0.62, -0.3, 0.025, true);
+          addRider(car, 0, 0.16, -0.05, carIdx + 3);
+          spin.add(car);
+          carIdx++;
+        });
+      }
+      break;
+    }
+    case 'viking_ship': {
+      addPlatformEdge(content, w, h, 0x8b4513);
+      addRideEntrance(content, w, h, 'BARCO VIKING', 0x8b4513, isNight);
+      // Escadas/plataformas laterais e contraventamento das torres
+      for (const sx of [-0.66, 0.66]) {
+        beam(content, makeMat(0x7a4f2b, 0.8), sx, 0.2, -0.62, sx, 1.3, 0.1, 0.045, true);
+        beam(content, makeMat(0x7a4f2b, 0.8), sx, 0.2, 0.62, sx, 1.3, -0.1, 0.045, true);
+        addPart(content, SHARED_BOX, makeMat(0xcbd5e1, 0.85), sx, 0.12, -0.68, 0.34, 0.14, 0.34, false);
+        addPart(content, SHARED_BOX, makeMat(0xcbd5e1, 0.85), sx, 0.12, 0.68, 0.34, 0.14, 0.34, false);
+      }
+      if (swing) {
+        // Casco afunilado, bordas, bancos em fileiras com passageiros,
+        // cabeça de dragão na proa e escudos vikings nas laterais
+        const hull = finePart(swing, SHARED_BOX, makeMat(0x6b3410, 0.75), 0, -1.52, 0, 0.42, 0.18, 1.15);
+        hull.rotation.x = 0;
+        for (const sx of [-0.3, 0.3]) {
+          finePart(swing, SHARED_BOX, makeMat(0xf2a922, 0.5), sx, -1.18, 0, 0.05, 0.08, 1.44);
+          for (let i = 0; i < 4; i++) {
+            const shield = finePart(swing, SHARED_CYL,
+              makeMat([0xdc2626, 0xfacc15, 0x2563eb, 0xfffdf7][i], 0.55),
+              sx * 1.08, -1.34, -0.52 + i * 0.35, 0.2, 0.04, 0.2);
+            shield.rotation.z = Math.PI / 2;
+          }
+        }
+        for (let row = 0; row < 4; row++) {
+          const rz = -0.48 + row * 0.32;
+          finePart(swing, SHARED_BOX, makeMat(0xd99b52, 0.75), 0, -1.14, rz, 0.44, 0.07, 0.2);
+          addRider(swing, -0.12, -1.0, rz, row + 1);
+          addRider(swing, 0.12, -1.0, rz, row + 6);
+        }
+        const neck = finePart(swing, SHARED_CYL, makeMat(0x8b4513, 0.7), 0, -0.98, 0.82, 0.11, 0.42, 0.11);
+        neck.rotation.x = -0.45;
+        finePart(swing, SHARED_BOX, makeMat(0xa0522d, 0.7), 0, -0.8, 0.94, 0.14, 0.13, 0.26);
+        for (const sx of [-0.07, 0.07]) {
+          const horn = finePart(swing, SHARED_CONE, white, sx, -0.68, 0.86, 0.05, 0.18, 0.05);
+          horn.rotation.z = sx < 0 ? 0.5 : -0.5;
+          finePart(swing, SHARED_SPHERE,
+            isNight ? makeEmissiveMat(0xfacc15, 0xfacc15, 1.6) : makeMat(0x1f2937, 0.4),
+            sx, -0.79, 1.02, 0.045, 0.045, 0.045);
+        }
+        bulbLine(swing, -0.3, -1.05, -0.7, -0.3, -1.05, 0.7, 7, isNight, 2);
+        bulbLine(swing, 0.3, -1.05, -0.7, 0.3, -1.05, 0.7, 7, isNight, 4);
+      }
+      break;
+    }
+    case 'drop_tower': {
+      addPlatformEdge(content, w, h, 0x0ea5e9);
+      addRideEntrance(content, w, h, 'TORRE', 0x0ea5e9, isNight);
+      // Treliça diagonal entre pilares, trilhos do carro e coroa de luzes
+      for (let i = 0; i < 5; i++) {
+        const y0 = 0.35 + i * 0.7;
+        beam(content, steel, -0.18, y0, 0.18, 0.18, y0 + 0.7, 0.18, 0.03, true);
+        beam(content, steel, 0.18, y0, 0.18, -0.18, y0 + 0.7, 0.18, 0.03, true);
+        beam(content, steel, -0.18, y0, -0.18, 0.18, y0 + 0.7, -0.18, 0.03, true);
+      }
+      bulbRing(content, 0.34, 3.68, 10, isNight, 1);
+      bulbLine(content, -0.18, 0.3, 0.24, -0.18, 3.6, 0.24, 9, isNight, 0);
+      bulbLine(content, 0.18, 0.3, 0.24, 0.18, 3.6, 0.24, 9, isNight, 3);
+      if (gondola) {
+        // Assentos com encosto, trava de ombro e passageiros ao redor
+        for (let i = 0; i < 6; i++) {
+          const a = (i * Math.PI) / 3;
+          const sx = Math.cos(a) * 0.5, sz = Math.sin(a) * 0.5;
+          const seat = new THREE.Group();
+          seat.position.set(sx, 0.16, sz);
+          seat.rotation.y = -a + Math.PI / 2;
+          finePart(seat, SHARED_BOX, makeMat(0x0369a1, 0.6), 0, 0.12, -0.1, 0.2, 0.3, 0.06);
+          finePart(seat, SHARED_BOX, darkSteel, 0, 0.2, 0.06, 0.2, 0.05, 0.05);
+          addRider(seat, 0, 0.14, -0.02, i + 2);
+          gondola.add(seat);
+        }
+        finePart(gondola, SHARED_TORUS, gold, 0, -0.14, 0, 1.18, 1.18, 1.18).rotation.x = Math.PI / 2;
+      }
+      break;
+    }
+    case 'panoramic_tower': {
+      addPlatformEdge(content, w, h, 0x0d9488);
+      addRideEntrance(content, w, h, 'MIRANTE', 0x0d9488, isNight);
+      // Base larga, anéis da torre, escada externa e farol no topo
+      addPart(content, SHARED_CYL, makeMat(0xcbd5e1, 0.85), 0, 0.16, 0, 0.85, 0.22, 0.85, false);
+      for (const y of [0.9, 1.7, 2.5]) {
+        finePart(content, SHARED_TORUS, makeMat(0x14b8a6, 0.45, 0.3), 0, y, 0, 0.4, 0.4, 0.4)
+          .rotation.x = Math.PI / 2;
+      }
+      bulbLine(content, 0.2, 0.3, 0.2, 0.2, 3.3, 0.2, 8, isNight, 2);
+      const beacon = finePart(content, SHARED_SPHERE,
+        isNight ? makeEmissiveMat(0xfacc15, 0xfacc15, 1.8) : gold, 0, 3.98, 0, 0.14, 0.14, 0.14);
+      markAnim(beacon, 'pulse', 0.35, 2.2);
+      if (gondola) {
+        // Cabine panorâmica: montantes, teto, banco circular e passageiros
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          finePart(gondola, SHARED_BOX, darkSteel,
+            Math.cos(a) * 0.58, 0.1, Math.sin(a) * 0.58, 0.045, 0.3, 0.045);
+        }
+        finePart(gondola, SHARED_CONE, makeMat(0x0d9488, 0.5), 0, 0.38, 0, 1.34, 0.3, 1.34);
+        for (let i = 0; i < 4; i++) {
+          const a = (i / 4) * Math.PI * 2 + 0.4;
+          addRider(gondola, Math.cos(a) * 0.42, 0.08, Math.sin(a) * 0.42, i + 3);
+        }
+        bulbRing(gondola, 0.64, -0.16, 10, isNight, 4);
+      }
+      break;
+    }
+    case 'roller_coaster':
+    case 'mega_looping': {
+      const isLoop = kindIsLoop(b.kind);
+      addRideEntrance(content, w, h, isLoop ? 'LOOPING' : 'MONTANHA-RUSSA', isLoop ? 0xe11d48 : 0xf29f05, isNight);
+      // Estação com telhado, plataforma e placa
+      const stationZ = h * 0.32;
+      for (const sx of [-w * 0.34, w * 0.34]) {
+        addPart(content, SHARED_CYL, steel, sx, 0.75, stationZ + 0.24, 0.06, 0.85, 0.06, false);
+        addPart(content, SHARED_CYL, steel, sx, 0.75, stationZ - 0.24, 0.06, 0.85, 0.06, false);
+      }
+      const stationRoof = addPart(content, SHARED_BOX, getRoofMaterial(isLoop ? 0xe11d48 : 0xf29f05),
+        0, 1.22, stationZ, w * 0.82, 0.1, 0.78);
+      stationRoof.rotation.x = 0.08;
+      bulbLine(content, -w * 0.38, 1.14, stationZ + 0.4, w * 0.38, 1.14, stationZ + 0.4, 11, isNight, 1);
+      // Dormentes + suportes seguindo a curva real do trilho
+      const curve = content.userData.coasterCurve as THREE.CatmullRomCurve3 | undefined;
+      if (curve) {
+        const sleeperMat = makeMat(0x6b4a2f, 0.85);
+        for (let i = 0; i < 28; i++) {
+          const t = i / 28;
+          const p = curve.getPointAt(t);
+          const ahead = curve.getPointAt((t + 0.01) % 1);
+          const s = finePart(content, SHARED_BOX, sleeperMat, p.x, p.y - 0.07, p.z, 0.3, 0.045, 0.09);
+          s.rotation.y = Math.atan2(ahead.x - p.x, ahead.z - p.z) + Math.PI / 2;
+          if (i % 4 === 0 && p.y > 0.55) {
+            beam(content, steel, p.x, 0.1, p.z, p.x, p.y - 0.08, p.z, 0.05);
+            beam(content, steel, p.x - 0.22, 0.1, p.z, p.x, p.y - 0.3, p.z, 0.032, true);
+            beam(content, steel, p.x + 0.22, 0.1, p.z, p.x, p.y - 0.3, p.z, 0.032, true);
+          }
+        }
+        // Segundo trilho (par de trilhos) levemente abaixo
+        const railPts = curve.getPoints(40).map((p) => new THREE.Vector3(p.x, p.y - 0.13, p.z));
+        const railCurve = new THREE.CatmullRomCurve3(railPts, true);
+        const rail = new THREE.Mesh(new THREE.TubeGeometry(railCurve, 48, 0.035, 6, true), steel);
+        rail.castShadow = false;
+        rail.userData.fineDetail = true;
+        content.add(rail);
+      }
+      // Vagões: frente, rodas, bancos e passageiros (grupos, sem distorção)
+      content.traverse((o) => {
+        if (!o.name.startsWith('coasterCar_')) return;
+        const idx = Number(o.name.split('_')[1] ?? 0);
+        finePart(o, SHARED_BOX, darkSteel, 0, -0.13, 0.1, 0.2, 0.07, 0.08);
+        finePart(o, SHARED_BOX, darkSteel, 0, -0.13, -0.1, 0.2, 0.07, 0.08);
+        finePart(o, SHARED_BOX, white, 0, 0.02, 0.17, 0.2, 0.12, 0.04);
+        addRider(o, -0.055, 0.16, -0.02, idx + 1);
+        addRider(o, 0.055, 0.16, -0.02, idx + 4);
+        if (idx === 0) {
+          finePart(o, SHARED_SPHERE,
+            isNight ? makeEmissiveMat(0xfef08a, 0xfde047, 1.8) : gold,
+            0, 0.02, 0.2, 0.09, 0.09, 0.09);
+        }
+      });
+      break;
+    }
+    case 'wave_swinger': {
+      addPlatformEdge(content, w, h, 0xf97316);
+      addRideEntrance(content, w, h, 'CHAPÉU MEXICANO', 0xf97316, isNight);
+      if (spin) {
+        // Cadeirinhas penduradas por correntes, com passageiro, voando abertas
+        bulbRing(spin, 0.84, 1.34, 12, isNight, 0);
+        finePart(spin, SHARED_SPHERE, gold, 0, 1.92, 0, 0.16, 0.16, 0.16);
+        for (let i = 0; i < 6; i++) {
+          const a = (i * Math.PI) / 3;
+          const topX = Math.cos(a) * 0.8, topZ = Math.sin(a) * 0.8;
+          const seatX = Math.cos(a) * 0.92, seatZ = Math.sin(a) * 0.92;
+          beam(spin, darkSteel, topX, 1.38, topZ, seatX, 0.98, seatZ, 0.02, true);
+          const seat = new THREE.Group();
+          seat.position.set(seatX, 0.94, seatZ);
+          seat.rotation.y = -a + Math.PI / 2;
+          finePart(seat, SHARED_BOX, makeMat(0x3b82f6, 0.6), 0, 0, 0, 0.2, 0.05, 0.18);
+          finePart(seat, SHARED_BOX, makeMat(0x2563eb, 0.6), 0, 0.12, -0.09, 0.2, 0.22, 0.04);
+          addRider(seat, 0, 0.14, 0, i + 2);
+          spin.add(seat);
+        }
+      }
+      break;
+    }
+    case 'samba_disc': {
+      addPlatformEdge(content, w, h, 0x9333ea);
+      addRideEntrance(content, w, h, 'SAMBA', 0x9333ea, isNight);
+      // Coluna central com bola espelhada e braços de luz
+      addPart(content, SHARED_CYL, steel, 0, 0.85, 0, 0.12, 1.0, 0.12, false);
+      const disco = finePart(content, SHARED_SPHERE,
+        makeMat(0xe2e8f0, 0.15, 0.85), 0, 1.5, 0, 0.34, 0.34, 0.34);
+      markAnim(disco, 'spinY', 1, 1.2);
+      bulbRing(content, 0.55, 1.28, 8, isNight, 3);
+      if (spin) {
+        // Assentos ao redor do disco com encosto, trava e passageiros
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          const seat = new THREE.Group();
+          seat.position.set(Math.cos(a) * 0.68, 0.52, Math.sin(a) * 0.68);
+          seat.rotation.y = -a + Math.PI / 2;
+          finePart(seat, SHARED_BOX, makeMat(i % 2 ? 0xfacc15 : 0xec4899, 0.55), 0, 0, 0, 0.22, 0.16, 0.2);
+          finePart(seat, SHARED_BOX, darkSteel, 0, 0.14, 0.08, 0.22, 0.04, 0.04);
+          addRider(seat, 0, 0.16, -0.02, i + 1);
+          spin.add(seat);
+        }
+        bulbRing(spin, 0.88, 0.5, 14, isNight, 1);
+      }
+      break;
+    }
+    case 'kamikaze': {
+      addPlatformEdge(content, w, h, 0xe11d48);
+      addRideEntrance(content, w, h, 'KAMIKAZE', 0xe11d48, isNight);
+      // Torres em A com travessas e eixo no topo
+      for (const sz of [-0.45, 0.45]) {
+        beam(content, steel, -0.55, 0.1, sz, 0, 2.3, sz, 0.07);
+        beam(content, steel, 0.55, 0.1, sz, 0, 2.3, sz, 0.07);
+        beam(content, steel, -0.34, 1.15, sz, 0.34, 1.15, sz, 0.04, true);
+      }
+      beam(content, darkSteel, 0, 2.3, -0.55, 0, 2.3, 0.55, 0.09);
+      bulbLine(content, -0.55, 0.2, 0.5, 0, 2.25, 0.5, 7, isNight, 0);
+      bulbLine(content, 0.55, 0.2, 0.5, 0, 2.25, 0.5, 7, isNight, 3);
+      if (spin) {
+        // Braço com contrapeso, cabines nas pontas e passageiros
+        spin.position.y = 0;
+        finePart(spin, SHARED_BOX, darkSteel, 0, 2.32, 0, 0.34, 0.3, 0.5);
+        for (const ey of [2.28, 0.52]) {
+          const cab = new THREE.Group();
+          cab.position.set(0, ey, 0);
+          finePart(cab, SHARED_BOX, makeMat(0x2563eb, 0.5), 0, 0, 0, 0.72, 0.3, 0.44);
+          finePart(cab, SHARED_BOX, getGlassMaterial(0xbae6fd), 0, 0.05, 0.23, 0.62, 0.18, 0.03);
+          finePart(cab, SHARED_BOX, getGlassMaterial(0xbae6fd), 0, 0.05, -0.23, 0.62, 0.18, 0.03);
+          for (let i = 0; i < 3; i++) addRider(cab, -0.2 + i * 0.2, 0.2, 0, i + (ey > 1 ? 1 : 4));
+          spin.add(cab);
+        }
+        bulbLine(spin, 0.15, 0.6, 0.24, 0.15, 2.2, 0.24, 8, isNight, 2);
+      }
+      break;
+    }
+    case 'space_simulator': {
+      addPlatformEdge(content, w, h, 0x4f46e5);
+      addRideEntrance(content, w, h, 'SIMULADOR', 0x4f46e5, isNight);
+      // Foguete ao lado, anel orbital, estrelas na cúpula e escotilha
+      const rocket = new THREE.Group();
+      rocket.position.set(0.72, 0, -0.62);
+      rocket.rotation.z = -0.12;
+      addPart(rocket, SHARED_CYL, white, 0, 0.55, 0, 0.24, 0.85, 0.24, false);
+      addPart(rocket, SHARED_CONE, makeMat(0xe11d48, 0.5), 0, 1.12, 0, 0.24, 0.34, 0.24, false);
+      finePart(rocket, SHARED_CYL, getGlassMaterial(0x38bdf8), 0, 0.72, 0.1, 0.12, 0.12, 0.06);
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2;
+        const fin = finePart(rocket, SHARED_BOX, makeMat(0xe11d48, 0.55),
+          Math.cos(a) * 0.16, 0.18, Math.sin(a) * 0.16, 0.04, 0.3, 0.16);
+        fin.rotation.y = -a;
+      }
+      content.add(rocket);
+      const orbit = finePart(content, SHARED_TORUS,
+        isNight ? makeEmissiveMat(0x38bdf8, 0x38bdf8, 1.1) : makeMat(0x38bdf8, 0.4, 0.3),
+        0, 0.78, 0, 1.5, 1.5, 1.5);
+      orbit.rotation.x = Math.PI / 2.4;
+      for (let i = 0; i < 9; i++) {
+        const a = idHash01(b.id, 90 + i) * Math.PI * 2;
+        const r = 0.32 + idHash01(b.id, 100 + i) * 0.24;
+        finePart(content, SHARED_SPHERE,
+          isNight ? makeEmissiveMat(0xfef08a, 0xfde047, 1.5) : white,
+          Math.cos(a) * r, 0.92 + idHash01(b.id, 110 + i) * 0.22, Math.sin(a) * r,
+          0.05, 0.05, 0.05);
+      }
+      addSignPlane(content, 'ESPAÇO', '#1E1B4B', '#A5B4FC', 0, 0.42, h * 0.46, 0.8, 0.2);
+      break;
+    }
+    case 'rainbow_slide': {
+      addRideEntrance(content, w, h, 'TOBOGÃ', 0xec4899, isNight);
+      // Torre de subida com escada, plataforma, corrimões e piscina de chegada
+      addPart(content, SHARED_BOX, makeMat(0xfff7e6, 0.7), -0.48, 1.5, 0, 0.72, 0.1, 1.3, false);
+      const slideRoof = addPart(content, SHARED_CONE, makeMat(0xec4899, 0.55), -0.48, 1.82, 0, 0.95, 0.42, 1.45);
+      slideRoof.rotation.y = Math.PI / 4;
+      for (let i = 0; i < 6; i++) {
+        finePart(content, SHARED_BOX, makeMat(0xd99b52, 0.8),
+          -0.82, 0.22 + i * 0.22, -0.45, 0.3, 0.06, 0.24);
+      }
+      beam(content, steel, -0.95, 0.55, -0.32, -0.95, 1.75, -0.32, 0.03, true);
+      beam(content, steel, -0.68, 0.55, -0.58, -0.68, 1.75, -0.58, 0.03, true);
+      // Bordas elevadas de cada pista + boia e criança descendo
+      const lanes = [0xef4444, 0xf59e0b, 0x22c55e, 0x3b82f6];
+      for (let i = 0; i < 4; i++) {
+        for (const side of [-0.11, 0.11]) {
+          const rail = finePart(content, SHARED_BOX, makeMat(lanes[i], 0.5),
+            0.28, 0.74, -0.36 + i * 0.24 + side, 1.28, 0.16, 0.035);
+          rail.rotation.z = -0.62;
+        }
+      }
+      addPart(content, SHARED_BOX, getWaterSurfaceMaterial(), 0.72, 0.14, 0, 0.5, 0.1, 1.25, false);
+      const floaty = new THREE.Group();
+      floaty.position.set(0.1, 0.92, -0.12);
+      finePart(floaty, SHARED_TORUS, makeMat(0xfacc15, 0.55), 0, 0, 0, 0.24, 0.24, 0.24)
+        .rotation.x = Math.PI / 2;
+      addRider(floaty, 0, 0.1, 0, 5);
+      markAnim(floaty, 'bob', 0.05, 2.0);
+      content.add(floaty);
+      bulbLine(content, -0.82, 1.62, -0.62, -0.82, 1.62, 0.62, 7, isNight, 1);
+      break;
+    }
+    case 'mirror_maze': {
+      addRideEntrance(content, w, h, 'ESPELHOS', 0xe11d48, isNight);
+      // Painéis de espelho na fachada, marquise de cinema e lâmpadas
+      for (let i = 0; i < 4; i++) {
+        const x = -0.63 + i * 0.42;
+        finePart(content, SHARED_BOX, gold, x, 0.58, h * 0.43, 0.34, 0.78, 0.04);
+        finePart(content, SHARED_BOX,
+          makeMat(0xdbeafe, 0.08, 0.9), x, 0.58, h * 0.43 + 0.03, 0.28, 0.7, 0.03);
+      }
+      addPart(content, SHARED_BOX, makeMat(0x7f1d1d, 0.6), 0, 1.08, h * 0.42, 1.7, 0.2, 0.3, false);
+      addSignPlane(content, 'LABIRINTO', '#7F1D1D', '#FDE68A', 0, 1.08, h * 0.42 + 0.16, 1.3, 0.18);
+      bulbLine(content, -0.8, 0.95, h * 0.44, 0.8, 0.95, h * 0.44, 9, isNight, 0);
+      bulbLine(content, -0.8, 1.22, h * 0.44, 0.8, 1.22, h * 0.44, 9, isNight, 3);
+      // Torres laterais com cúpula
+      for (const sx of [-0.78, 0.78]) {
+        addPart(content, SHARED_CYL, getWallMaterial(0xfff1f2), sx, 0.62, h * 0.34, 0.34, 1.15, 0.34, false);
+        addPart(content, SHARED_CONE, makeMat(0xe11d48, 0.55), sx, 1.42, h * 0.34, 0.44, 0.5, 0.44, false);
+        finePart(content, SHARED_SPHERE, gold, sx, 1.72, h * 0.34, 0.09, 0.09, 0.09);
+      }
+      break;
+    }
+    case 'mini_train': {
+      addRideEntrance(content, w, h, 'TRENZINHO', 0xdc2626, isNight);
+      // Dormentes do trilho circular, estaçãozinha e árvore central
+      for (let i = 0; i < 16; i++) {
+        const a = (i / 16) * Math.PI * 2;
+        const s = finePart(content, SHARED_BOX, makeMat(0x6b4a2f, 0.85),
+          Math.cos(a) * 0.88, 0.1, Math.sin(a) * 0.88, 0.22, 0.04, 0.09);
+        s.rotation.y = -a;
+      }
+      addPart(content, SHARED_CYL, makeMat(0x7c4d2b, 0.85), 0, 0.3, 0, 0.14, 0.55, 0.14, false);
+      addPart(content, SHARED_SPHERE, makeMat(0x22c55e, 0.85), 0, 0.78, 0, 0.62, 0.55, 0.62, false);
+      addPart(content, SHARED_SPHERE, makeMat(0x16a34a, 0.85), 0.18, 0.95, -0.1, 0.42, 0.38, 0.42, false);
+      if (spin) {
+        // Locomotiva detalhada + 2 vagões com passageiros seguindo o trilho
+        const loco = new THREE.Group();
+        loco.position.set(0.88, 0.3, 0);
+        loco.rotation.y = Math.PI / 2;
+        finePart(loco, SHARED_BOX, makeMat(0x1f2937, 0.6), 0, -0.12, 0, 0.3, 0.08, 0.52);
+        finePart(loco, SHARED_CYL, makeMat(0xdc2626, 0.45, 0.2), 0, 0.04, 0.12, 0.24, 0.34, 0.24)
+          .rotation.x = Math.PI / 2;
+        finePart(loco, SHARED_BOX, makeMat(0x991b1b, 0.55), 0, 0.1, -0.16, 0.3, 0.32, 0.2);
+        finePart(loco, SHARED_BOX, makeMat(0xf59e0b, 0.5), 0, 0.3, -0.16, 0.36, 0.06, 0.26);
+        finePart(loco, SHARED_CYL, darkSteel, 0, 0.22, 0.24, 0.09, 0.2, 0.09);
+        finePart(loco, SHARED_SPHERE,
+          isNight ? makeEmissiveMat(0xfef08a, 0xfde047, 1.8) : gold, 0, 0.02, 0.3, 0.09, 0.09, 0.09);
+        for (const wx of [-0.14, 0.14]) for (const wz of [-0.18, 0.18]) {
+          const wheelM = finePart(loco, SHARED_CYL, darkSteel, wx, -0.18, wz, 0.13, 0.05, 0.13);
+          wheelM.rotation.z = Math.PI / 2;
+        }
+        spin.add(loco);
+        const wagonColors = [0x2563eb, 0x22c55e];
+        for (let v = 0; v < 2; v++) {
+          const a = -0.62 - v * 0.58;
+          const wagon = new THREE.Group();
+          wagon.position.set(Math.cos(a) * 0.88, 0.3, Math.sin(a) * 0.88);
+          wagon.rotation.y = -a;
+          finePart(wagon, SHARED_BOX, makeMat(wagonColors[v], 0.55), 0, -0.02, 0, 0.3, 0.2, 0.44);
+          finePart(wagon, SHARED_BOX, white, 0, 0.1, 0, 0.32, 0.05, 0.46);
+          addRider(wagon, -0.07, 0.14, 0.08, v + 2);
+          addRider(wagon, 0.07, 0.14, -0.08, v + 5);
+          for (const wx of [-0.14, 0.14]) for (const wz of [-0.15, 0.15]) {
+            const wheelM = finePart(wagon, SHARED_CYL, darkSteel, wx, -0.18, wz, 0.12, 0.05, 0.12);
+            wheelM.rotation.z = Math.PI / 2;
+          }
+          spin.add(wagon);
+        }
+      }
+      break;
+    }
+    case 'haunted_house': {
+      addRideEntrance(content, w, h, 'CASA ASSOMBRADA', 0x35306e, isNight);
+      // Porta arqueada, varanda, cerca de ferro, árvores secas e morcegos
+      addPart(content, SHARED_BOX, makeMat(0x1e1b4b, 0.7), 0, 0.42, h * 0.42, 0.34, 0.72, 0.06, false);
+      finePart(content, SHARED_CYL, makeMat(0x1e1b4b, 0.7), 0, 0.78, h * 0.42, 0.34, 0.06, 0.34)
+        .rotation.x = Math.PI / 2;
+      addPart(content, SHARED_BOX, makeMat(0x4c1d95, 0.65), 0, 0.95, h * 0.46, 1.1, 0.08, 0.34, false);
+      for (const sx of [-0.5, 0.5]) {
+        addPart(content, SHARED_CYL, darkSteel, sx, 0.48, h * 0.58, 0.05, 0.85, 0.05, false);
+      }
+      for (let i = 0; i < 9; i++) {
+        const x = -0.8 + i * 0.2;
+        if (Math.abs(x) < 0.3) continue;
+        finePart(content, SHARED_CYL, darkSteel, x, 0.24, h * 0.48, 0.03, 0.48, 0.03);
+        finePart(content, SHARED_CONE, darkSteel, x, 0.52, h * 0.48, 0.06, 0.1, 0.06);
+      }
+      for (const sx of [-0.82, 0.82]) {
+        beam(content, makeMat(0x3f2d20, 0.9), sx, 0.05, -0.55, sx * 0.92, 0.85, -0.55, 0.07);
+        beam(content, makeMat(0x3f2d20, 0.9), sx * 0.94, 0.6, -0.55, sx * 0.78, 1.05, -0.45, 0.035, true);
+        beam(content, makeMat(0x3f2d20, 0.9), sx * 0.95, 0.72, -0.55, sx * 1.02, 1.12, -0.66, 0.03, true);
+      }
+      for (let i = 0; i < 3; i++) {
+        const bat = new THREE.Group();
+        bat.position.set(-0.5 + i * 0.5, 1.95 + (i % 2) * 0.18, 0.35);
+        for (const side of [-1, 1]) {
+          const wing = finePart(bat, SHARED_CONE, makeMat(0x1e1b4b, 0.8),
+            side * 0.11, 0, 0, 0.22, 0.16, 0.03);
+          wing.rotation.z = side * 1.25;
+        }
+        finePart(bat, SHARED_SPHERE, makeMat(0x312e81, 0.8), 0, 0, 0, 0.09, 0.11, 0.09);
+        markAnim(bat, 'bob', 0.09, 2.4 + i * 0.4, i * 1.7);
+        content.add(bat);
+      }
+      // Fantasminha com olhos e boca
+      if (gondola) {
+        finePart(gondola, SHARED_SPHERE, makeMat(0x1e293b, 0.5), 0.48, 0.06, 0.56, 0.045, 0.06, 0.045);
+        finePart(gondola, SHARED_SPHERE, makeMat(0x1e293b, 0.5), 0.62, 0.06, 0.56, 0.045, 0.06, 0.045);
+        finePart(gondola, SHARED_SPHERE, makeMat(0x1e293b, 0.5), 0.55, -0.05, 0.57, 0.05, 0.07, 0.04);
+      }
+      break;
+    }
+    case 'cinema_4d': {
+      addRideEntrance(content, w, h, 'CINEMA 4D', 0x0284c7, isNight);
+      // Marquise de cinema, cartazes, óculos 3D gigante e estrelas
+      addPart(content, SHARED_BOX, makeMat(0x7f1d1d, 0.6), 0, 0.78, h * 0.44, 1.6, 0.18, 0.34, false);
+      bulbLine(content, -0.75, 0.66, h * 0.46, 0.75, 0.66, h * 0.46, 9, isNight, 1);
+      bulbLine(content, -0.75, 0.9, h * 0.46, 0.75, 0.9, h * 0.46, 9, isNight, 4);
+      const posterColors: Array<[string, string]> = [['#DC2626', '#FFF7E6'], ['#2563EB', '#DBEAFE']];
+      posterColors.forEach(([bg, fg], i) => {
+        const x = i === 0 ? -0.62 : 0.62;
+        finePart(content, SHARED_BOX, gold, x, 0.42, h * 0.44, 0.36, 0.52, 0.04);
+        addSignPlane(content, i === 0 ? '★' : '▶', bg, fg, x, 0.42, h * 0.44 + 0.03, 0.3, 0.46);
+      });
+      const glasses = new THREE.Group();
+      glasses.position.set(0, 1.28, h * 0.3);
+      for (const sx of [-0.22, 0.22]) {
+        finePart(glasses, SHARED_BOX, darkSteel, sx, 0, 0, 0.36, 0.26, 0.05);
+        finePart(glasses, SHARED_BOX,
+          getGlassMaterial(sx < 0 ? 0xef4444 : 0x38bdf8), sx, 0, 0.035, 0.3, 0.2, 0.03);
+      }
+      finePart(glasses, SHARED_BOX, darkSteel, 0, 0.06, 0, 0.12, 0.05, 0.05);
+      markAnim(glasses, 'bob', 0.04, 1.6);
+      content.add(glasses);
+      break;
+    }
+    case 'water_splash': {
+      addRideEntrance(content, w, h, 'SPLASH', 0x0284c7, isNight);
+      // Torre com escada e plataforma, calha com bordas, arco de água,
+      // pedras, palmeiras e barco com passageiros + respingo
+      for (let i = 0; i < 6; i++) {
+        finePart(content, SHARED_BOX, makeMat(0xd99b52, 0.8),
+          -0.95, 0.2 + i * 0.22, -0.48, 0.34, 0.06, 0.26);
+      }
+      addPart(content, SHARED_BOX, makeMat(0x0369a1, 0.6), -0.58, 1.5, -0.48, 0.78, 0.1, 0.78, false);
+      bulbLine(content, -0.95, 1.62, -0.85, -0.2, 1.62, -0.85, 6, isNight, 2);
+      for (const side of [-0.27, 0.27]) {
+        const rail = finePart(content, SHARED_BOX, makeMat(0x0284c7, 0.5),
+          0.15 + side * 0.7, 0.78, 0.15 + side * 0.7, 0.05, 0.22, 1.72);
+        rail.rotation.x = 0.56;
+        rail.rotation.y = 0.65;
+      }
+      for (let i = 0; i < 6; i++) {
+        const a = idHash01(b.id, 120 + i) * Math.PI * 2;
+        finePart(content, SHARED_ROCK, makeMat(0x94a3b8, 0.95),
+          Math.cos(a) * (w * 0.4), 0.16, Math.sin(a) * (h * 0.4), 0.24, 0.18, 0.24);
+      }
+      for (const [px, pz] of [[-1.25, 0.65], [1.25, -0.6]] as const) {
+        if (Math.abs(px) > w / 2 - 0.15) continue;
+        const trunk = beam(content, makeMat(0x9a6332, 0.85), px, 0.05, pz, px * 0.94, 0.95, pz, 0.06);
+        trunk.castShadow = true;
+        for (let i = 0; i < 5; i++) {
+          const a = (i / 5) * Math.PI * 2;
+          const leaf = finePart(content, SHARED_CONE, makeMat(0x16a34a, 0.85),
+            px * 0.94 + Math.cos(a) * 0.24, 1.02, pz + Math.sin(a) * 0.24, 0.16, 0.55, 0.16);
+          leaf.rotation.set(Math.sin(a) * 1.15, 0, -Math.cos(a) * 1.15);
+        }
+      }
+      if (gondola) {
+        finePart(gondola, SHARED_BOX, makeMat(0xb45309, 0.65), 0.3, 0.46, 0.35, 0.4, 0.08, 0.56);
+        addRider(gondola, 0.22, 0.58, 0.28, 2);
+        addRider(gondola, 0.38, 0.58, 0.44, 6);
+        for (let i = 0; i < 5; i++) {
+          const drop = finePart(gondola, SHARED_SPHERE, getGlassMaterial(0xbae6fd),
+            0.12 + idHash01(b.id, 130 + i) * 0.36, 0.55, 0.62, 0.07, 0.1, 0.07);
+          markAnim(drop, 'bob', 0.12, 3.2, i * 1.3);
+        }
+      }
+      break;
+    }
+    default:
+      break;
+  }
+
+  // Nível 2/3: acabamento dourado e mais luz — upgrade legível de longe
+  if (b.level >= 2) {
+    bulbRing(content, Math.min(w, h) * 0.46, 0.16, 12, isNight, 2);
+    for (const sx of [-w / 2 + 0.12, w / 2 - 0.12]) {
+      finePart(content, SHARED_SPHERE, gold, sx, 0.32, h / 2 - 0.12, 0.11, 0.11, 0.11);
+    }
+  }
+  if (b.level >= 3) {
+    const star = finePart(content, SHARED_SPHERE,
+      isNight ? makeEmissiveMat(0xfacc15, 0xfacc15, 1.9) : gold,
+      0, 1.32, h / 2 - 0.06, 0.16, 0.16, 0.16);
+    markAnim(star, 'pulse', 0.3, 2.6);
+    bulbLine(content, -w * 0.42, 0.24, h / 2 - 0.04, w * 0.42, 0.24, h / 2 - 0.04, 11, isNight, 4);
+  }
+}
+
+function kindIsLoop(kind: BuildingKind): boolean {
+  return kind === 'mega_looping';
+}
+
 function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group {
   const root = new THREE.Group();
   const w = b.width;
@@ -880,18 +1685,11 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
       content.userData.coasterCurve = curve;
       // 3-car coaster train following the 3D spline
       for (let i = 0; i < 3; i++) {
-        const car = addPart(
-          content,
-          SHARED_BOX,
-          i === 0 ? carMat : makeMat(0x38bdf8),
-          0,
-          0.45,
-          0,
-          0.22,
-          0.18,
-          0.32
-        );
+        const car = new THREE.Group();
         car.name = `coasterCar_${i}`;
+        car.position.set(0, 0.45, 0);
+        addPart(car, SHARED_BOX, i === 0 ? carMat : makeMat(0x38bdf8), 0, 0, 0, 0.22, 0.18, 0.32);
+        content.add(car);
       }
       break;
     }
@@ -1000,10 +1798,7 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
       if (kind === 'wave_swinger') {
         addPart(content, SHARED_CYL, makeMat(0xea580c), 0, 0.76, 0, 0.3, 1.42, 0.3);
         addPart(spin, SHARED_CONE, makeMat(c1), 0, 1.56, 0, 1.72, 0.55, 1.72);
-        for (let i = 0; i < 6; i++) {
-          const a = (i * Math.PI) / 3;
-          addPart(spin, SHARED_SPHERE, makeMat(c2), Math.cos(a) * 0.78, 0.96, Math.sin(a) * 0.78, 0.2, 0.2, 0.2);
-        }
+        addPart(spin, SHARED_CYL, makeMat(c2), 0, 1.3, 0, 1.66, 0.08, 1.66);
       } else if (kind === 'samba_disc') {
         addPart(spin, SHARED_CYL, makeMat(c1), 0, 0.36, 0, 1.72, 0.24, 1.72);
         addPart(spin, SHARED_TORUS, makeMat(c2), 0, 0.48, 0, 0.84, 0.84, 0.84).rotation.x = Math.PI / 2;
@@ -1028,8 +1823,7 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
         addPart(content, SHARED_CONE, makeMat(c1), 0, 1.26, 0, w * 0.92, 0.64, h * 0.92);
       } else {
         addPart(content, SHARED_TORUS, makeMat(0x475569), 0, 0.14, 0, 0.88, 0.88, 0.88).rotation.x = Math.PI / 2;
-        addPart(spin, SHARED_BOX, makeMat(c1), 0.78, 0.32, 0, 0.34, 0.28, 0.44);
-        addPart(spin, SHARED_CYL, makeMat(c2), 0.78, 0.52, 0.1, 0.12, 0.22, 0.12);
+        addPart(content, SHARED_TORUS, makeMat(0x94a3b8, 0.4, 0.4), 0, 0.14, 0, 0.78, 0.78, 0.78).rotation.x = Math.PI / 2;
       }
       content.add(spin);
       break;
@@ -1202,12 +1996,11 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
     }
 
     case 'garden_gazebo': {
-      for (const gx of [-0.3, 0.3]) {
-        for (const gz of [-0.3, 0.3]) {
-          addPart(content, SHARED_CYL, makeMat(0xfef3c7), gx, 0.48, gz, 0.07, 0.85, 0.07);
+      for (const gx of [-0.62, 0.62]) {
+        for (const gz of [-0.62, 0.62]) {
+          addPart(content, SHARED_CYL, makeMat(0xfef3c7), gx, 0.62, gz, 0.09, 0.95, 0.09);
         }
       }
-      addPart(content, SHARED_CONE, makeMat(0x10b981), 0, 1.08, 0, 0.96, 0.48, 0.96);
       break;
     }
 
@@ -1219,25 +2012,17 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
     }
 
     default: {
-      const cMap: Record<string, number> = {
-        hedge_fence: 0x22a06b,
-        park_map: 0x3b82f6,
-        festival_banners: 0xf59e0b,
-      };
-      addPart(
-        content,
-        SHARED_BOX,
-        makeMat(shadeColor(cMap[kind] ?? 0x22a06b, Math.floor(idHash01(b.id, 5) * 5) - 2)),
-        0,
-        0.38,
-        0,
-        w * 0.72,
-        0.6,
-        h * 0.72
-      );
+      // hedge_fence/park_map/festival_banners têm modelo próprio na
+      // camada de detalhe; caixa genérica só p/ kind desconhecido.
+      if (kind !== 'hedge_fence' && kind !== 'park_map' && kind !== 'festival_banners') {
+        addPart(content, SHARED_BOX, makeMat(0x22a06b), 0, 0.38, 0, w * 0.72, 0.6, h * 0.72);
+      }
       break;
     }
   }
+
+  // Camada de modelagem detalhada por categoria
+  if (isRideKind(kind)) addRideDetails(content, b, isNight);
 
   // Acabamento genérico por categoria: luzinhas e janelas nas lojas,
   // cerca nas atrações grandes — detalhe que lê de longe sem custo alto.
@@ -1324,6 +2109,9 @@ const MAX_NIGHT_LIGHTS = 8;
 interface BuildingEntry {
   group: THREE.Group;
   kind: BuildingKind;
+  level: number;
+  fineParts: THREE.Object3D[];
+  animParts: THREE.Object3D[];
   width: number;
   height: number;
   rotation: BuildingRotation;
@@ -2635,6 +3423,9 @@ export class ParkScene3D {
     const entry: BuildingEntry = {
       group,
       kind: b.kind,
+      level: b.level,
+      fineParts: [],
+      animParts: [],
       width: b.width,
       height: b.height,
       rotation: b.rotation,
@@ -2661,6 +3452,8 @@ export class ParkScene3D {
         else if (obj.name === 'gondola') entry.gondola = obj;
         else if (obj.name.startsWith('cab_')) entry.cabs.push(obj);
         else if (obj.name.startsWith('coasterCar_')) entry.cars.push(obj);
+        if (obj.userData.fineDetail) entry.fineParts.push(obj);
+        if (obj.name.startsWith('anim_')) entry.animParts.push(obj);
       });
       entry.cars.sort((a, b) => a.name.localeCompare(b.name));
       entry.cabs.sort((a, b) => a.name.localeCompare(b.name));
@@ -2676,8 +3469,8 @@ export class ParkScene3D {
 
     for (const b of sim.buildings) {
       activeIds.add(b.id);
-      // Comparação só geométrica: mover (x/y), subir de nível ou quebrar
-      // não reconstrói o mesh (posição e badges são atualizados à parte).
+      // Mover (x/y) ou quebrar não reconstrói; subir de nível reconstrói
+      // para mostrar o acabamento do nível (luzes/dourado).
       let entry = this.buildingMeshes.get(b.id);
 
       if (
@@ -2686,6 +3479,7 @@ export class ParkScene3D {
         entry.width !== b.width ||
         entry.height !== b.height ||
         entry.rotation !== b.rotation ||
+        entry.level !== b.level ||
         rebuildAllNight
       ) {
         if (entry) {
@@ -2740,6 +3534,48 @@ export class ParkScene3D {
       if (entry.gondola) {
         const t = (Math.sin(b.animPhase) + 1) * 0.5;
         entry.gondola.position.y = b.kind === 'haunted_house' ? 1.7 + t * 0.28 : 0.45 + t * 2.7;
+      }
+
+      // LOD simples: detalhe fino some no tier baixo (sem rebuild)
+      const showFine = this.qualityLevel !== 'low';
+      for (const part of entry.fineParts) {
+        if (part.visible !== showFine) part.visible = showFine;
+      }
+      // Animações de modelagem: bob/gira/pulsa/cai/orbita/balança
+      for (const part of entry.animParts) {
+        const mode = part.userData.animMode as string;
+        const amp = part.userData.animAmp as number;
+        const speed = part.userData.animSpeed as number;
+        const phase = part.userData.animPhase as number;
+        const t = timeSec * speed + phase;
+        if (mode === 'bob') {
+          part.position.y = (part.userData.baseY as number) + Math.sin(t) * amp;
+        } else if (mode === 'spinY') {
+          part.rotation.y = t * amp;
+        } else if (mode === 'spinZ') {
+          part.rotation.z = t * amp;
+        } else if (mode === 'pulse') {
+          const s = Math.max(0.2, 1 + Math.sin(t) * amp);
+          part.scale.set(
+            (part.userData.baseScaleX as number) * s,
+            (part.userData.baseScaleY as number) * s,
+            (part.userData.baseScaleZ as number) * s
+          );
+        } else if (mode === 'fall') {
+          const cycle = ((timeSec * speed + phase) % 1 + 1) % 1;
+          part.position.y = (part.userData.baseY as number) - cycle * amp;
+          part.position.x = (part.userData.baseX as number) + Math.sin(t * 3) * 0.06;
+          part.rotation.y = t * 2;
+          part.rotation.x = t * 1.4;
+        } else if (mode === 'orbit') {
+          const r = part.userData.orbitRadius as number;
+          const a = t + phase;
+          part.position.x = Math.cos(a) * r;
+          part.position.z = Math.sin(a) * r;
+          part.rotation.y = -a + (speed < 0 ? Math.PI : 0);
+        } else if (mode === 'sway') {
+          part.rotation.z = (part.userData.baseRotZ as number) + Math.sin(t) * amp;
+        }
       }
 
       // Status badge & level stars sprite (material só troca se mudar)
