@@ -30,7 +30,7 @@ function getRecordTotals(r: DailyFinanceRecord): {
   return { income, expense, net: income - expense };
 }
 
-export const FinancePanel: React.FC<FinancePanelProps> = ({
+const FinancePanelComponent: React.FC<FinancePanelProps> = ({
   hud,
   fairEntrancePrice,
   onChangeEntrancePrice,
@@ -55,6 +55,7 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
 
   return (
     <aside
+      aria-label="Finanças do parque"
       data-gamepad-scope="panel"
       className="fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-30 max-h-[66dvh] sm:inset-x-auto sm:bottom-auto sm:top-[62px] sm:right-[max(0.625rem,env(safe-area-inset-right))] sm:z-20 sm:w-[360px] sm:max-h-[calc(100dvh-182px)] landscape-short:inset-x-auto landscape-short:top-[max(2.75rem,calc(env(safe-area-inset-top)+2.4rem))] landscape-short:right-[max(0.5rem,env(safe-area-inset-right))] landscape-short:bottom-[max(0.375rem,env(safe-area-inset-bottom))] landscape-short:max-h-none landscape-short:w-[min(340px,50vw)] landscape-short:p-3 landscape-short:z-30 overflow-y-auto touch-scroll-y park-panel rounded-2xl landscape-short:rounded-xl p-4 pointer-events-auto"
     >
@@ -83,9 +84,11 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
       </div>
 
       {/* Tab Switcher: Resumo | Preços */}
-      <div className="mt-3 grid grid-cols-2 gap-1 rounded-xl bg-[#EFE9DA] p-1">
+      <div role="tablist" aria-label="Resumo e preços" className="mt-3 grid grid-cols-2 gap-1 rounded-xl bg-[#EFE9DA] p-1">
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'summary'}
           data-gamepad-tab
           data-gamepad-tab-active={tab === 'summary' ? 'true' : 'false'}
           onClick={() => setTab('summary')}
@@ -99,6 +102,8 @@ export const FinancePanel: React.FC<FinancePanelProps> = ({
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'prices'}
           data-gamepad-tab
           data-gamepad-tab-active={tab === 'prices' ? 'true' : 'false'}
           onClick={() => setTab('prices')}
@@ -358,7 +363,7 @@ const PriceControlRow: React.FC<PriceControlRowProps> = ({
           type="button"
           onClick={() => onChange(Math.max(minPrice, price - 1))}
           disabled={price <= minPrice}
-          aria-label={`Diminuir preço de ${name}`}
+          aria-label={`Diminuir preço de ${name}, atual R$ ${price}, justo R$ ${fairPrice}`}
           className="park-btn h-8 w-8 sm:h-7 sm:w-7 rounded-lg bg-[#EFE9DA] hover:bg-[#E2DAC7] disabled:opacity-40 text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
         >
           <Minus className="w-3.5 h-3.5" />
@@ -370,7 +375,7 @@ const PriceControlRow: React.FC<PriceControlRowProps> = ({
           type="button"
           onClick={() => onChange(Math.min(maxPrice, price + 1))}
           disabled={price >= maxPrice}
-          aria-label={`Aumentar preço de ${name}`}
+          aria-label={`Aumentar preço de ${name}, atual R$ ${price}, justo R$ ${fairPrice}`}
           className="park-btn h-8 w-8 sm:h-7 sm:w-7 rounded-lg bg-[#EFE9DA] hover:bg-[#E2DAC7] disabled:opacity-40 text-[#2B2A27] inline-flex items-center justify-center cursor-pointer"
         >
           <Plus className="w-3.5 h-3.5" />
@@ -385,23 +390,29 @@ const Row: React.FC<{
   value: number;
   tone: 'positive' | 'negative';
 }> = ({ label, value, tone }) => {
-  const rounded = Math.round(value);
+  // Valor com sinal efetivo: despesa negativa (ex.: reembolso de demolição
+  // maior que as obras do dia) aparece como crédito, nunca "-R$ -X".
+  const signed = Math.round(tone === 'positive' ? value : -value);
   return (
     <div className="flex items-center justify-between text-[#5C574D]">
       <span>{label}</span>
       <span
         className={`font-mono-num font-bold ${
-          rounded === 0
+          signed === 0
             ? 'text-[#8A8375]'
-            : tone === 'positive'
+            : signed > 0
               ? 'text-[#15803D]'
               : 'text-[#B91C1C]'
         }`}
       >
-        {rounded === 0
+        {signed === 0
           ? 'R$ 0'
-          : `${tone === 'positive' ? '+' : '-'}R$ ${rounded.toLocaleString('pt-BR')}`}
+          : `${signed > 0 ? '+' : '-'}R$ ${Math.abs(signed).toLocaleString('pt-BR')}`}
       </span>
     </div>
   );
 };
+
+// Memo: o App re-renderiza a cada snapshot do HUD; painéis só refazem
+// o trabalho quando as props deles realmente mudam.
+export const FinancePanel = React.memo(FinancePanelComponent);

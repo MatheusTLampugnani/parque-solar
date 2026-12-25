@@ -2,7 +2,8 @@
 <html lang="pt-BR">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+    <!-- Sem maximum-scale/user-scalable=no: bloquear o zoom prejudica quem tem baixa visão (WCAG 1.4.4). O jogo usa touch-action:none no canvas para os gestos próprios. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <title>Parque Solar — Gestão de Parque de Diversões</title>
     <meta name="description" content="Jogo 3D de gestão de parque de diversões estilo Parkitect. Construa caminhos, atrações e lojas, gerencie preços e encante seus visitantes." />
     <meta property="og:title" content="Parque Solar — Gestão de Parque de Diversões" />

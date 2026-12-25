@@ -8,13 +8,14 @@ interface ReviewsPanelProps {
   onClose: () => void;
 }
 
-export const ReviewsPanel: React.FC<ReviewsPanelProps> = ({
+const ReviewsPanelComponent: React.FC<ReviewsPanelProps> = ({
   reviews,
   averageRating,
   onClose,
 }) => {
   return (
     <aside
+      aria-label="Avaliações dos visitantes"
       data-gamepad-scope="panel"
       className="fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-30 max-h-[66dvh] sm:inset-x-auto sm:bottom-auto sm:top-[62px] sm:right-[max(0.625rem,env(safe-area-inset-right))] sm:z-20 sm:w-[330px] sm:max-h-[calc(100dvh-182px)] landscape-short:inset-x-auto landscape-short:top-[max(2.75rem,calc(env(safe-area-inset-top)+2.4rem))] landscape-short:right-[max(0.5rem,env(safe-area-inset-right))] landscape-short:bottom-[max(0.375rem,env(safe-area-inset-bottom))] landscape-short:max-h-none landscape-short:w-[min(330px,48vw)] landscape-short:p-3 landscape-short:gap-2 landscape-short:z-30 park-panel rounded-2xl landscape-short:rounded-xl p-4 flex flex-col gap-3 pointer-events-auto"
     >
@@ -66,7 +67,7 @@ export const ReviewsPanel: React.FC<ReviewsPanelProps> = ({
                 <span className="text-xs font-bold text-[#2B2A27] truncate">
                   {rev.visitorName}
                 </span>
-                <div className="flex items-center gap-0.5 shrink-0" aria-label={`${rev.rating} de 5 estrelas`}>
+                <div className="flex items-center gap-0.5 shrink-0" role="img" aria-label={`Nota ${rev.rating} de 5 estrelas`}>
                   {[1, 2, 3, 4, 5].map((n) => (
                     <Star
                       key={n}
@@ -92,3 +93,7 @@ export const ReviewsPanel: React.FC<ReviewsPanelProps> = ({
     </aside>
   );
 };
+
+// Memo: o App re-renderiza a cada snapshot do HUD; painéis só refazem
+// o trabalho quando as props deles realmente mudam.
+export const ReviewsPanel = React.memo(ReviewsPanelComponent);

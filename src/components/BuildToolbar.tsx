@@ -35,7 +35,7 @@ interface BuildToolbarProps {
   onClickLockedItem: (unlockLevel: number) => void;
 }
 
-const ToolGlyph: React.FC<{ kind: ToolId }> = ({ kind }) => {
+const ToolGlyph: React.FC<{ kind: ToolId }> = React.memo(({ kind }) => {
   const thumb = useMemo(() => {
     if (kind === 'select' || kind === 'move' || kind === 'demolish') return null;
     return getToolThumbnail3D(kind);
@@ -490,7 +490,7 @@ const ToolGlyph: React.FC<{ kind: ToolId }> = ({ kind }) => {
         </svg>
       );
   }
-};
+});
 
 const CATEGORY_LISTS: Record<ToolbarCategory, BuildableKind[]> = {
   ride: ALL_RIDE_KINDS,
@@ -504,7 +504,7 @@ const CATEGORY_LABELS: Record<ToolbarCategory, string> = {
   scenery: 'Paisagem',
 };
 
-export const BuildToolbar: React.FC<BuildToolbarProps> = ({
+const BuildToolbarComponent: React.FC<BuildToolbarProps> = ({
   activeTool,
   activeCategory,
   money,
@@ -560,6 +560,8 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
       >
         <button
           type="button"
+          aria-expanded={false}
+          aria-label="Expandir barra de construção"
           onClick={() => setCollapsed(false)}
           className="park-panel park-btn h-10 px-4 rounded-xl text-xs font-bold text-[#2B2A27] hover:bg-[#F5EFE2] inline-flex items-center gap-2 cursor-pointer"
         >
@@ -573,6 +575,8 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
 
   return (
     <div
+      role="toolbar"
+      aria-label="Barra de construção"
       className={`fixed bottom-[max(0.5rem,env(safe-area-inset-bottom))] sm:bottom-[max(0.625rem,env(safe-area-inset-bottom))] landscape-short:bottom-[max(0.375rem,env(safe-area-inset-bottom))] left-[max(0.5rem,env(safe-area-inset-left))] right-[max(0.5rem,env(safe-area-inset-right))] sm:left-[max(0.625rem,env(safe-area-inset-left))] sm:right-[max(0.625rem,env(safe-area-inset-right))] z-20 ${
         hiddenOnMobile ? 'hidden sm:flex landscape-short:hidden' : 'flex'
       } flex-col items-center gap-1.5 landscape-short:gap-1 pointer-events-none`}
@@ -589,8 +593,10 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
               <button
                 key={cat}
                 type="button"
+                aria-pressed={isCurrent}
+                aria-label={`Categoria ${CATEGORY_LABELS[cat]}, ${unlocked} de ${total} itens desbloqueados (B alterna)`}
                 onClick={() => onSelectCategory(cat)}
-                title={`${CATEGORY_LABELS[cat]} (Tab para alternar)`}
+                title={`${CATEGORY_LABELS[cat]} (B para alternar)`}
                 className={`park-btn h-8 sm:h-7 landscape-short:h-6 px-3 landscape-short:px-2 rounded-lg landscape-short:rounded-md text-xs landscape-short:text-[11px] font-bold inline-flex items-center gap-1.5 landscape-short:gap-1 cursor-pointer whitespace-nowrap transition-colors ${
                   isCurrent
                     ? 'bg-[#E54D3C] text-[#FFFDF7] shadow-xs'
@@ -610,6 +616,7 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
           })}
           <button
             type="button"
+            aria-expanded={true}
             onClick={() => setCollapsed(true)}
             title="Recolher barra de construção"
             aria-label="Recolher barra de construção"
@@ -628,6 +635,8 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
                 <button
                   key={styleId}
                   type="button"
+                  aria-pressed={selected}
+                  aria-label={`Piso de caminho: ${info.label}${selected ? ' (selecionado)' : ''}`}
                   onClick={() => onSelectPathStyle(styleId)}
                   title={`Piso de ${info.label} (repintar caminho existente é grátis)`}
                   className={`park-btn h-8 sm:h-7 landscape-short:h-6 px-2.5 landscape-short:px-2 rounded-lg landscape-short:rounded-md text-xs landscape-short:text-[11px] font-semibold inline-flex items-center gap-1.5 landscape-short:gap-1 cursor-pointer whitespace-nowrap ${
@@ -651,6 +660,7 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
           <button
             type="button"
             onClick={onRotatePlacement}
+            aria-label={`Girar direção da construção, virada para ${rotLabels[placementRotation]} (R)`}
             title="Girar direção da construção (R)"
             className="park-panel park-btn h-10 sm:h-9 landscape-short:h-7 px-3 landscape-short:px-2.5 rounded-xl landscape-short:rounded-lg text-xs landscape-short:text-[11px] font-bold text-[#2B2A27] hover:bg-[#F5EFE2] inline-flex items-center gap-1.5 landscape-short:gap-1 cursor-pointer whitespace-nowrap shrink-0"
           >
@@ -738,6 +748,12 @@ export const BuildToolbar: React.FC<BuildToolbarProps> = ({
         {!isSandbox && (hiddenFutureCount > 0 || showFutureLocked) && (
           <button
             type="button"
+            aria-expanded={showFutureLocked}
+            aria-label={
+              showFutureLocked
+                ? 'Ocultar itens de níveis futuros'
+                : `Mostrar mais ${hiddenFutureCount} itens de níveis futuros`
+            }
             onClick={() => setShowFutureLocked((prev) => !prev)}
             title={
               showFutureLocked
@@ -794,6 +810,12 @@ const ToolButton: React.FC<ToolButtonProps> = ({
       ref={btnRef}
       type="button"
       onClick={onClick}
+      aria-pressed={active}
+      aria-label={
+        isLocked
+          ? `${label}, bloqueado até o nível ${lockedLevel}`
+          : `${label}${cost !== undefined ? `, custa R$ ${cost}` : ''}${unaffordable ? ', sem dinheiro suficiente' : ''} (tecla ${hotkey})`
+      }
       title={tooltip ?? `${label} (${hotkey})${cost ? ` — R$ ${cost}` : ''}`}
       className={`park-btn relative flex flex-col items-center justify-center min-w-[64px] sm:min-w-[72px] landscape-short:min-w-[56px] h-[58px] landscape-short:h-[46px] px-1.5 landscape-short:px-1 rounded-xl landscape-short:rounded-lg border cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27] ${
         active
@@ -833,3 +855,7 @@ const ToolButton: React.FC<ToolButtonProps> = ({
     </button>
   );
 };
+
+// Memo: o App re-renderiza a cada snapshot do HUD; painéis só refazem
+// o trabalho quando as props deles realmente mudam.
+export const BuildToolbar = React.memo(BuildToolbarComponent);

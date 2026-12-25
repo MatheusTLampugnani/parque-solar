@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Cloud, CloudOff, Gamepad2, Home, LogOut, Play, RotateCcw, Save, Volume2, VolumeX } from 'lucide-react';
 import { GamepadLabels } from '../game/gamepad';
 import { GameMode } from '../game/types';
@@ -22,7 +22,7 @@ interface PauseModalProps {
   onBackToTitle: () => void;
 }
 
-export const PauseModal: React.FC<PauseModalProps> = ({
+const PauseModalComponent: React.FC<PauseModalProps> = ({
   activeSlot,
   gameMode,
   muted,
@@ -40,15 +40,53 @@ export const PauseModal: React.FC<PauseModalProps> = ({
   onBackToTitle,
 }) => {
   const [confirmReset, setConfirmReset] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  const resumeButtonRef = useRef<HTMLButtonElement | null>(null);
+
+  // Modal de verdade: foco inicial no "Continuar", Tab preso dentro do
+  // diálogo e foco devolvido a quem abriu ao fechar.
+  useEffect(() => {
+    const previouslyFocused = document.activeElement as HTMLElement | null;
+    resumeButtonRef.current?.focus();
+    return () => {
+      if (previouslyFocused && document.contains(previouslyFocused)) {
+        previouslyFocused.focus();
+      }
+    };
+  }, []);
+
+  const handleDialogKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key !== 'Tab' || !dialogRef.current) return;
+    const focusable = Array.from(
+      dialogRef.current.querySelectorAll<HTMLElement>(
+        'button:not(:disabled), a[href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+      )
+    ).filter((el) => el.offsetParent !== null);
+    if (focusable.length === 0) return;
+    const first = focusable[0];
+    const last = focusable[focusable.length - 1];
+    if (e.shiftKey && document.activeElement === first) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && document.activeElement === last) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
 
   return (
     <div className="fixed inset-0 z-40 flex items-center justify-center bg-[#1F2937]/45 p-3 sm:p-4 pl-[max(0.75rem,env(safe-area-inset-left))] pr-[max(0.75rem,env(safe-area-inset-right))] pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))]">
       <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="pause-dialog-title"
+        onKeyDown={handleDialogKeyDown}
         data-gamepad-scope="pause"
         className="park-panel rounded-2xl landscape-short:rounded-xl w-full max-w-md landscape-short:max-w-lg max-h-[92dvh] overflow-y-auto touch-scroll-y p-5 sm:p-6 landscape-short:p-3.5 flex flex-col gap-4 sm:gap-5 landscape-short:gap-2.5"
       >
         <div>
-          <h2 className="font-display font-bold text-2xl landscape-short:text-lg text-[#2B2A27]">Jogo Pausado</h2>
+          <h2 id="pause-dialog-title" className="font-display font-bold text-2xl landscape-short:text-lg text-[#2B2A27]">Jogo Pausado</h2>
           <p className="text-sm landscape-short:text-xs text-[#6E695E] mt-1 landscape-short:mt-0.5">
             Espaço {activeSlot} · {gameMode === 'sandbox' ? 'Modo Livre' : 'Modo Carreira'} — salvo automaticamente a cada 30s.
           </p>
@@ -110,6 +148,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 
         <div className="flex flex-col gap-2.5 landscape-short:grid landscape-short:grid-cols-2 landscape-short:gap-2">
           <button
+            ref={resumeButtonRef}
             type="button"
             onClick={onResume}
             className="park-btn h-12 sm:h-11 landscape-short:h-9 landscape-short:col-span-2 rounded-xl landscape-short:rounded-lg bg-[#E54D3C] hover:bg-[#D13F2F] text-[#FFFDF7] font-display font-semibold text-base landscape-short:text-sm inline-flex items-center justify-center gap-2 shadow-[0_3px_0_#A62D20] cursor-pointer"
@@ -132,6 +171,8 @@ export const PauseModal: React.FC<PauseModalProps> = ({
 
           <button
             type="button"
+            aria-pressed={!muted}
+            aria-label={muted ? 'Som desativado. Ativar som' : 'Som ativado. Desativar som'}
             onClick={onToggleMute}
             className="park-btn h-11 landscape-short:h-9 rounded-xl landscape-short:rounded-lg bg-[#F5EFE2] hover:bg-[#EAE1CE] text-[#2B2A27] border border-[#D7CEBC] font-semibold text-sm landscape-short:text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
           >
@@ -256,7 +297,7 @@ export const PauseModal: React.FC<PauseModalProps> = ({
             <span className="font-mono-num font-bold text-[#2B2A27]">Q / 1–9 / M / X</span> Ferramentas
           </div>
           <div>
-            <span className="font-mono-num font-bold text-[#2B2A27]">Tab</span> Trocar categoria
+            <span className="font-mono-num font-bold text-[#2B2A27]">B / Tab</span> Categoria / Navegar painéis
           </div>
           <div>
             <span className="font-mono-num font-bold text-[#2B2A27]">F / O</span> Finanças / Missões
@@ -264,8 +305,15 @@ export const PauseModal: React.FC<PauseModalProps> = ({
           <div>
             <span className="font-mono-num font-bold text-[#2B2A27]">P / E / V</span> Níveis / Equipe / Notas
           </div>
+          <div>
+            <span className="font-mono-num font-bold text-[#2B2A27]">Espaço</span> Pausar / retomar o tempo
+          </div>
         </div>
       </div>
     </div>
   );
 };
+
+// Memo: o App re-renderiza a cada snapshot do HUD; painéis só refazem
+// o trabalho quando as props deles realmente mudam.
+export const PauseModal = React.memo(PauseModalComponent);

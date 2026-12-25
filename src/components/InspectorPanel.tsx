@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   AlertTriangle,
   ArrowUpCircle,
@@ -60,7 +60,7 @@ interface InspectorPanelProps {
   onToggleRideCamera?: (buildingId: string) => void;
 }
 
-export const InspectorPanel: React.FC<InspectorPanelProps> = ({
+const InspectorPanelComponent: React.FC<InspectorPanelProps> = ({
   hud,
   fairEntrancePrice,
   isSelectedPlotAdjacent,
@@ -88,6 +88,7 @@ export const InspectorPanel: React.FC<InspectorPanelProps> = ({
 
   return (
     <aside
+      aria-label="Detalhes da seleção"
       data-gamepad-scope="panel"
       className="fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-30 max-h-[66dvh] sm:inset-x-auto sm:bottom-auto sm:top-[62px] sm:right-[max(0.625rem,env(safe-area-inset-right))] sm:z-20 sm:w-[312px] sm:max-h-[calc(100dvh-182px)] landscape-short:inset-x-auto landscape-short:top-[max(2.75rem,calc(env(safe-area-inset-top)+2.4rem))] landscape-short:right-[max(0.5rem,env(safe-area-inset-right))] landscape-short:bottom-[max(0.375rem,env(safe-area-inset-bottom))] landscape-short:max-h-none landscape-short:w-[min(312px,48vw)] landscape-short:p-3 landscape-short:z-30 overflow-y-auto touch-scroll-y park-panel rounded-2xl landscape-short:rounded-xl p-4 pointer-events-auto"
     >
@@ -206,6 +207,10 @@ const BuildingInspector: React.FC<BuildingInspectorProps> = ({
         : 'text-[#DC2626]';
 
   const stepAmount = isEntrance || building.kind === 'roller_coaster' ? 2 : 1;
+  const [confirmDemolish, setConfirmDemolish] = useState(false);
+  useEffect(() => {
+    setConfirmDemolish(false);
+  }, [building.id]);
 
   const repairCost =
     building.kind !== 'entrance' && isRide
@@ -297,7 +302,7 @@ const BuildingInspector: React.FC<BuildingInspectorProps> = ({
               type="button"
               onClick={() => onChangePrice(building.id, building.price - stepAmount)}
               disabled={building.price <= minPrice}
-              aria-label="Diminuir preço"
+              aria-label={`Diminuir preço de ${getBuildingName(building.kind)}, atual R$ ${building.price}`}
               className="park-btn h-10 w-10 rounded-lg bg-[#FFFDF7] hover:bg-[#EAE1CE] disabled:opacity-40 border border-[#D7CEBC] inline-flex items-center justify-center cursor-pointer"
             >
               <Minus className="w-4 h-4" />
@@ -311,7 +316,7 @@ const BuildingInspector: React.FC<BuildingInspectorProps> = ({
               type="button"
               onClick={() => onChangePrice(building.id, building.price + stepAmount)}
               disabled={building.price >= maxPrice}
-              aria-label="Aumentar preço"
+              aria-label={`Aumentar preço de ${getBuildingName(building.kind)}, atual R$ ${building.price}`}
               className="park-btn h-10 w-10 rounded-lg bg-[#FFFDF7] hover:bg-[#EAE1CE] disabled:opacity-40 border border-[#D7CEBC] inline-flex items-center justify-center cursor-pointer"
             >
               <Plus className="w-4 h-4" />
@@ -480,6 +485,7 @@ const BuildingInspector: React.FC<BuildingInspectorProps> = ({
       {isRide && building.connected && !building.broken && onToggleRideCamera && (
         <button
           type="button"
+          aria-pressed={Boolean(isRidingCamera)}
           onClick={() => onToggleRideCamera(building.id)}
           className={`park-btn w-full h-10 sm:h-9 rounded-xl font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer border ${
             isRidingCamera
@@ -549,14 +555,40 @@ const BuildingInspector: React.FC<BuildingInspectorProps> = ({
               <span className="hidden sm:inline">(M)</span>
             </button>
           </div>
-          <button
-            type="button"
-            onClick={() => onDemolishBuilding(building.id)}
-            className="park-btn w-full h-10 sm:h-9 rounded-xl bg-[#FEE2E2] hover:bg-[#FECACA] text-[#B91C1C] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <Trash2 className="w-3.5 h-3.5" />
-            Demolir (+R$ {Math.round(def.cost * 0.5)})
-          </button>
+          {!confirmDemolish ? (
+            <button
+              type="button"
+              onClick={() => setConfirmDemolish(true)}
+              aria-label={`Demolir ${getBuildingName(building.kind)} e receber R$ ${Math.round(def.cost * 0.5)} de volta`}
+              className="park-btn w-full h-10 sm:h-9 rounded-xl bg-[#FEE2E2] hover:bg-[#FECACA] text-[#B91C1C] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              Demolir (+R$ {Math.round(def.cost * 0.5)})
+            </button>
+          ) : (
+            <div className="rounded-xl bg-[#FEE2E2] border border-[#FCA5A5] p-2.5 space-y-2">
+              <p className="text-xs font-semibold text-[#991B1B]">
+                Demolir {getBuildingName(building.kind)} de vez? Você recebe R${' '}
+                {Math.round(def.cost * 0.5)} de volta.
+              </p>
+              <div className="grid grid-cols-2 gap-1.5">
+                <button
+                  type="button"
+                  onClick={() => onDemolishBuilding(building.id)}
+                  className="park-btn h-9 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold cursor-pointer"
+                >
+                  Sim, demolir
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setConfirmDemolish(false)}
+                  className="park-btn h-9 rounded-lg bg-[#FFFDF7] text-[#2B2A27] border border-[#D7CEBC] text-xs font-semibold cursor-pointer"
+                >
+                  Cancelar
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       )}
     </div>
@@ -639,6 +671,7 @@ const VisitorInspector: React.FC<VisitorInspectorProps> = ({
       {onToggleFollow && (
         <button
           type="button"
+          aria-pressed={Boolean(isFollowing)}
           onClick={onToggleFollow}
           className={`park-btn w-full h-10 sm:h-9 rounded-xl font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer ${
             isFollowing
@@ -662,6 +695,10 @@ interface StaffInspectorProps {
 
 const StaffInspector: React.FC<StaffInspectorProps> = ({ staff, onClose, onFireStaff }) => {
   const def = STAFF_CATALOG[staff.role];
+  const [confirmFire, setConfirmFire] = useState(false);
+  useEffect(() => {
+    setConfirmFire(false);
+  }, [staff.id]);
 
   return (
     <div className="flex flex-col gap-3">
@@ -696,14 +733,40 @@ const StaffInspector: React.FC<StaffInspectorProps> = ({ staff, onClose, onFireS
         </span>
       </div>
 
-      <button
-        type="button"
-        onClick={() => onFireStaff(staff.id)}
-        className="park-btn w-full h-10 sm:h-9 rounded-xl bg-[#FEE2E2] hover:bg-[#FECACA] text-[#B91C1C] font-semibold text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
-      >
-        <UserMinus className="w-3.5 h-3.5" />
-        Demitir funcionário
-      </button>
+      {!confirmFire ? (
+        <button
+          type="button"
+          onClick={() => setConfirmFire(true)}
+          aria-label={`Demitir ${staff.name}, ${def.title}`}
+          className="park-btn w-full h-10 sm:h-9 rounded-xl bg-[#FEE2E2] hover:bg-[#FECACA] text-[#B91C1C] font-semibold text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
+        >
+          <UserMinus className="w-3.5 h-3.5" />
+          Demitir funcionário
+        </button>
+      ) : (
+        <div className="rounded-xl bg-[#FEE2E2] border border-[#FCA5A5] p-2.5 space-y-2">
+          <p className="text-xs font-semibold text-[#991B1B]">
+            Demitir {staff.name}? O parque fica sem esse {def.title.toLowerCase()} até contratar
+            outro.
+          </p>
+          <div className="grid grid-cols-2 gap-1.5">
+            <button
+              type="button"
+              onClick={() => onFireStaff(staff.id)}
+              className="park-btn h-9 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-xs font-bold cursor-pointer"
+            >
+              Sim, demitir
+            </button>
+            <button
+              type="button"
+              onClick={() => setConfirmFire(false)}
+              className="park-btn h-9 rounded-lg bg-[#FFFDF7] text-[#2B2A27] border border-[#D7CEBC] text-xs font-semibold cursor-pointer"
+            >
+              Cancelar
+            </button>
+          </div>
+        </div>
+      )}
     </div>
   );
 };
@@ -801,7 +864,7 @@ const ProgressBar: React.FC<{
   value: number;
   max: number;
   suffix: string;
-}> = ({ label, value, max, suffix }) => {
+}> = React.memo(({ label, value, max, suffix }) => {
   const pct = max > 0 ? Math.round((Math.max(0, Math.min(max, value)) / max) * 100) : 0;
   const barColor =
     pct >= 60 ? 'bg-[#22A06B]' : pct >= 40 ? 'bg-[#F2A922]' : 'bg-[#E54D3C]';
@@ -816,7 +879,15 @@ const ProgressBar: React.FC<{
           {suffix} · <span className="text-[#6E695E] font-normal">{statusText}</span>
         </span>
       </div>
-      <div className="h-2 w-full rounded-full bg-[#EAE2D0] overflow-hidden">
+      <div
+        role="progressbar"
+        aria-label={label}
+        aria-valuemin={0}
+        aria-valuemax={max}
+        aria-valuenow={Math.max(0, Math.min(max, value))}
+        aria-valuetext={`${value}${suffix}, ${statusText}`}
+        className="h-2 w-full rounded-full bg-[#EAE2D0] overflow-hidden"
+      >
         <div
           className={`h-full rounded-full transition-[width] duration-150 ${barColor}`}
           style={{ width: `${pct}%` }}
@@ -824,4 +895,8 @@ const ProgressBar: React.FC<{
       </div>
     </div>
   );
-};
+});
+
+// Memo: o App re-renderiza a cada snapshot do HUD; painéis só refazem
+// o trabalho quando as props deles realmente mudam.
+export const InspectorPanel = React.memo(InspectorPanelComponent);

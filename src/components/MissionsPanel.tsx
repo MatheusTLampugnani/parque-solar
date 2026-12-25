@@ -8,13 +8,14 @@ interface MissionsPanelProps {
   onClose: () => void;
 }
 
-export const MissionsPanel: React.FC<MissionsPanelProps> = ({
+const MissionsPanelComponent: React.FC<MissionsPanelProps> = ({
   hud,
   onClaimMission,
   onClose,
 }) => {
   return (
     <aside
+      aria-label="Missões do parque"
       data-gamepad-scope="panel"
       className="fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-30 max-h-[66dvh] sm:inset-x-auto sm:bottom-auto sm:top-[62px] sm:right-[max(0.625rem,env(safe-area-inset-right))] sm:z-20 sm:w-[356px] sm:max-h-[calc(100dvh-182px)] landscape-short:inset-x-auto landscape-short:top-[max(2.75rem,calc(env(safe-area-inset-top)+2.4rem))] landscape-short:right-[max(0.5rem,env(safe-area-inset-right))] landscape-short:bottom-[max(0.375rem,env(safe-area-inset-bottom))] landscape-short:max-h-none landscape-short:w-[min(340px,50vw)] landscape-short:p-3 landscape-short:z-30 overflow-y-auto touch-scroll-y park-panel rounded-2xl landscape-short:rounded-xl p-4 pointer-events-auto"
     >
@@ -78,7 +79,14 @@ export const MissionsPanel: React.FC<MissionsPanelProps> = ({
                   {hud.activeEvent.target}
                 </span>
               </div>
-              <div className="h-2 w-full rounded-full bg-[#EFE9DA] overflow-hidden">
+              <div
+                role="progressbar"
+                aria-label={`Progresso do evento: ${hud.activeEvent.goalLabel}`}
+                aria-valuemin={0}
+                aria-valuemax={hud.activeEvent.target}
+                aria-valuenow={Math.min(hud.activeEvent.current ?? 0, hud.activeEvent.target)}
+                className="h-2 w-full rounded-full bg-[#EFE9DA] overflow-hidden"
+              >
                 <div
                   className={`h-full rounded-full transition-[width] duration-200 ${
                     hud.activeEvent.completed ? 'bg-[#16A34A]' : 'bg-[#D97706]'
@@ -137,13 +145,25 @@ export const MissionsPanel: React.FC<MissionsPanelProps> = ({
 
                 <div className="mt-2.5 space-y-1">
                   <div className="flex items-center justify-between text-[11px]">
-                    <span className="text-[#6E695E] font-medium">Progresso</span>
+                    <span className="text-[#6E695E] font-medium">
+                      {m.completed
+                        ? 'Concluída!'
+                        : `Faltam ${(m.target - Math.min(m.current, m.target)).toLocaleString('pt-BR')} (${pct}%)`}
+                    </span>
                     <span className="font-mono-num font-bold text-[#2B2A27]">
                       {Math.min(m.current, m.target).toLocaleString('pt-BR')} /{' '}
                       {m.target.toLocaleString('pt-BR')}
                     </span>
                   </div>
-                  <div className="h-2 w-full rounded-full bg-[#E6DFCE] overflow-hidden">
+                  <div
+                    role="progressbar"
+                    aria-label={`Progresso da missão ${m.title}`}
+                    aria-valuemin={0}
+                    aria-valuemax={m.target}
+                    aria-valuenow={Math.min(m.current, m.target)}
+                    aria-valuetext={`${pct}% concluído`}
+                    className="h-2 w-full rounded-full bg-[#E6DFCE] overflow-hidden"
+                  >
                     <div
                       className={`h-full rounded-full transition-[width] duration-200 ${
                         m.completed ? 'bg-[#16A34A]' : 'bg-[#F2A922]'
@@ -156,6 +176,7 @@ export const MissionsPanel: React.FC<MissionsPanelProps> = ({
                 {m.completed && (
                   <button
                     type="button"
+                    aria-label={`Resgatar recompensa da missão ${m.title}: R$ ${m.rewardMoney} e ${m.rewardXp} XP`}
                     onClick={() => onClaimMission(m.id)}
                     className="park-btn mt-2.5 w-full h-10 sm:h-9 rounded-xl bg-[#22A06B] hover:bg-[#1B8759] text-[#FFFDF7] font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer shadow-[0_2px_0_#146945]"
                   >
@@ -171,3 +192,7 @@ export const MissionsPanel: React.FC<MissionsPanelProps> = ({
     </aside>
   );
 };
+
+// Memo: o App re-renderiza a cada snapshot do HUD; painéis só refazem
+// o trabalho quando as props deles realmente mudam.
+export const MissionsPanel = React.memo(MissionsPanelComponent);

@@ -27,7 +27,7 @@ interface ProgressionPanelProps {
   onClose: () => void;
 }
 
-export const ProgressionPanel: React.FC<ProgressionPanelProps> = ({
+const ProgressionPanelComponent: React.FC<ProgressionPanelProps> = ({
   hud,
   onBuyResearch,
   onActivatePrestige,
@@ -49,6 +49,7 @@ export const ProgressionPanel: React.FC<ProgressionPanelProps> = ({
 
   return (
     <aside
+      aria-label="Progressão do parque"
       data-gamepad-scope="panel"
       className="fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-30 max-h-[68dvh] sm:inset-x-auto sm:bottom-auto sm:top-[62px] sm:right-[max(0.625rem,env(safe-area-inset-right))] sm:z-20 sm:w-[368px] sm:max-h-[calc(100dvh-182px)] landscape-short:inset-x-auto landscape-short:top-[max(2.75rem,calc(env(safe-area-inset-top)+2.4rem))] landscape-short:right-[max(0.5rem,env(safe-area-inset-right))] landscape-short:bottom-[max(0.375rem,env(safe-area-inset-bottom))] landscape-short:max-h-none landscape-short:w-[min(350px,50vw)] landscape-short:p-3 landscape-short:gap-2 landscape-short:z-30 park-panel rounded-2xl landscape-short:rounded-xl p-4 flex flex-col gap-3 pointer-events-auto"
     >
@@ -80,9 +81,11 @@ export const ProgressionPanel: React.FC<ProgressionPanelProps> = ({
       </div>
 
       {/* 3 Clean Tabs */}
-      <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#EFE9DA] shrink-0">
+      <div role="tablist" aria-label="Estrelas, zonas e pesquisas" className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-[#EFE9DA] shrink-0">
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'stars'}
           data-gamepad-tab
           data-gamepad-tab-active={tab === 'stars' ? 'true' : 'false'}
           onClick={() => setTab('stars')}
@@ -97,6 +100,8 @@ export const ProgressionPanel: React.FC<ProgressionPanelProps> = ({
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'zones'}
           data-gamepad-tab
           data-gamepad-tab-active={tab === 'zones' ? 'true' : 'false'}
           onClick={() => setTab('zones')}
@@ -111,6 +116,8 @@ export const ProgressionPanel: React.FC<ProgressionPanelProps> = ({
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'research'}
           data-gamepad-tab
           data-gamepad-tab-active={tab === 'research' ? 'true' : 'false'}
           onClick={() => setTab('research')}
@@ -261,7 +268,15 @@ export const ProgressionPanel: React.FC<ProgressionPanelProps> = ({
                     : `${hud.parkXp} / ${hud.nextLevelXp} XP`}
                 </span>
               </div>
-              <div className="h-2 w-full rounded-full bg-[#E5DEC9] overflow-hidden">
+              <div
+                role="progressbar"
+                aria-label="Progresso de XP para o próximo nível"
+                aria-valuemin={0}
+                aria-valuemax={100}
+                aria-valuenow={progressPct}
+                aria-valuetext={`${progressPct}% do caminho para o nível ${hud.parkLevel + 1}`}
+                className="h-2 w-full rounded-full bg-[#E5DEC9] overflow-hidden"
+              >
                 <div
                   className="h-full rounded-full bg-[#F59E0B] transition-[width] duration-200"
                   style={{ width: `${progressPct}%` }}
@@ -269,6 +284,7 @@ export const ProgressionPanel: React.FC<ProgressionPanelProps> = ({
               </div>
               <button
                 type="button"
+                aria-expanded={showLevels}
                 onClick={() => setShowLevels((v) => !v)}
                 className="w-full pt-1 flex items-center justify-between text-[11px] font-bold text-[#5C574D] hover:text-[#2B2A27] cursor-pointer"
               >
@@ -417,3 +433,7 @@ export const ProgressionPanel: React.FC<ProgressionPanelProps> = ({
     </aside>
   );
 };
+
+// Memo: o App re-renderiza a cada snapshot do HUD; painéis só refazem
+// o trabalho quando as props deles realmente mudam.
+export const ProgressionPanel = React.memo(ProgressionPanelComponent);

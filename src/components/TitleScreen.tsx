@@ -26,7 +26,7 @@ interface TitleScreenProps {
   onDeleteSlot: (slot: number) => void;
 }
 
-export const TitleScreen: React.FC<TitleScreenProps> = ({
+const TitleScreenComponent: React.FC<TitleScreenProps> = ({
   slots,
   selectedSlot: controlledSlot,
   onSelectSlot,
@@ -152,7 +152,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   </div>
                   <div className="min-w-0">
                     <div className="flex items-center gap-1.5 flex-wrap">
-                      <span className="text-[10px] font-extrabold uppercase tracking-wide px-1.5 py-0.5 rounded bg-[#22A06B] text-white shrink-0">
+                      <span aria-live="polite" className="text-[10px] font-extrabold uppercase tracking-wide px-1.5 py-0.5 rounded bg-[#22A06B] text-white shrink-0">
                         {cloudSyncing ? 'Sincronizando...' : 'Google Conectado'}
                       </span>
                       <span className="text-xs font-bold text-[#14532D] truncate">
@@ -194,7 +194,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </div>
             )}
             {cloudError && (
-              <p className="text-[11px] font-semibold text-[#DC2626] mt-1.5 bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-2.5 py-1.5">
+              <p role="alert" className="text-[11px] font-semibold text-[#DC2626] mt-1.5 bg-[#FEF2F2] border border-[#FECACA] rounded-lg px-2.5 py-1.5">
                 {cloudError}
               </p>
             )}
@@ -211,25 +211,25 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               return (
                 <div
                   key={s.slot}
-                  onClick={() => {
-                    setSelectedSlot(s.slot);
-                    setConfirmDeleteSlot(null);
-                  }}
-                  role="button"
-                  tabIndex={0}
-                  onKeyDown={(e) => {
-                    if (e.key === 'Enter' || e.key === ' ') {
-                      e.preventDefault();
-                      setSelectedSlot(s.slot);
-                      setConfirmDeleteSlot(null);
-                    }
-                  }}
-                  className={`rounded-xl landscape-short:rounded-lg px-3.5 py-2.5 landscape-short:px-2.5 landscape-short:py-1.5 min-h-[56px] landscape-short:min-h-[38px] border-2 transition-colors cursor-pointer flex items-center justify-between gap-2 ${isSelected
+                  className={`rounded-xl landscape-short:rounded-lg px-3.5 py-2.5 landscape-short:px-2.5 landscape-short:py-1.5 min-h-[56px] landscape-short:min-h-[38px] border-2 transition-colors flex items-center justify-between gap-2 ${isSelected
                       ? 'bg-[#FFFDF7] border-[#E54D3C] shadow-[0_3px_0_rgba(229,77,60,0.18)]'
                       : 'bg-[#FFFDF7]/92 border-[#DED5C3] hover:border-[#C5B9A2]'
                     }`}
                 >
-                  <div className="min-w-0">
+                  <button
+                    type="button"
+                    aria-pressed={isSelected}
+                    aria-label={
+                      s.exists
+                        ? `Selecionar Espaço ${s.slot}, ${s.mode === 'sandbox' ? 'Modo Livre' : 'Carreira'}, dia ${s.day}, nível ${s.parkLevel}`
+                        : `Selecionar Espaço ${s.slot}, terreno vazio`
+                    }
+                    onClick={() => {
+                      setSelectedSlot(s.slot);
+                      setConfirmDeleteSlot(null);
+                    }}
+                    className="min-w-0 flex-1 text-left cursor-pointer rounded-lg"
+                  >
                     <div className="flex items-center gap-2">
                       <span className="font-display font-bold text-sm landscape-short:text-xs text-[#2B2A27]">
                         Espaço {s.slot}
@@ -250,14 +250,15 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     ) : (
                       <div className="text-xs landscape-short:text-[10.5px] text-[#8A8375] mt-0.5 landscape-short:mt-0">Terreno vazio</div>
                     )}
-                  </div>
+                  </button>
 
                   {s.exists && (
-                    <div className="shrink-0" onClick={(e) => e.stopPropagation()}>
+                    <div className="shrink-0">
                       {isDeleting ? (
                         <div className="flex items-center gap-1">
                           <button
                             type="button"
+                            aria-label={`Confirmar apagar o Espaço ${s.slot} e todo o progresso dele`}
                             onClick={() => {
                               onDeleteSlot(s.slot);
                               setConfirmDeleteSlot(null);
@@ -367,7 +368,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               Arraste para mover · Pinça para zoom · Toque para construir ou inspecionar
             </p>
             <p className="text-xs landscape-short:text-[10.5px] font-medium text-[#5E5A51] tracking-tight hidden sm:block touch-device:hidden desktop-device:block">
-              WASD Mover · , / . Girar terreno · R Girar obra · Scroll Zoom · Espaço Pausar
+              ↑↓ Escolher espaço · Enter Jogar · WASD Mover · R Girar obra · Espaço Pausar · Tab Navegar
             </p>
           </>
         )}
@@ -375,3 +376,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
     </div>
   );
 };
+
+// Memo: o App re-renderiza a cada snapshot do HUD; painéis só refazem
+// o trabalho quando as props deles realmente mudam.
+export const TitleScreen = React.memo(TitleScreenComponent);

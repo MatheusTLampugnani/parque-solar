@@ -22,7 +22,7 @@ interface StaffAndUpgradesPanelProps {
   onUpgradeService: (key: ServiceUpgradeKey) => void;
 }
 
-export const StaffAndUpgradesPanel: React.FC<StaffAndUpgradesPanelProps> = ({
+const StaffAndUpgradesPanelComponent: React.FC<StaffAndUpgradesPanelProps> = ({
   hud,
   onClose,
   onHireStaff,
@@ -30,6 +30,7 @@ export const StaffAndUpgradesPanel: React.FC<StaffAndUpgradesPanelProps> = ({
   onUpgradeService,
 }) => {
   const [tab, setTab] = useState<'staff' | 'upgrades'>('staff');
+  const [confirmFireId, setConfirmFireId] = useState<string | null>(null);
 
   const roles: StaffRole[] = ['janitor', 'mechanic', 'stocker'];
   const upgradeKeys: ServiceUpgradeKey[] = ['logistics', 'maintenance', 'training'];
@@ -38,6 +39,7 @@ export const StaffAndUpgradesPanel: React.FC<StaffAndUpgradesPanelProps> = ({
 
   return (
     <aside
+      aria-label="Equipe e serviços"
       data-gamepad-scope="panel"
       className="fixed inset-x-2 bottom-[max(0.5rem,env(safe-area-inset-bottom))] z-30 max-h-[66dvh] sm:inset-x-auto sm:bottom-auto sm:top-[62px] sm:right-[max(0.625rem,env(safe-area-inset-right))] sm:z-20 sm:w-[348px] sm:max-h-[calc(100dvh-182px)] landscape-short:inset-x-auto landscape-short:top-[max(2.75rem,calc(env(safe-area-inset-top)+2.4rem))] landscape-short:right-[max(0.5rem,env(safe-area-inset-right))] landscape-short:bottom-[max(0.375rem,env(safe-area-inset-bottom))] landscape-short:max-h-none landscape-short:w-[min(340px,50vw)] landscape-short:p-3 landscape-short:gap-2 landscape-short:z-30 park-panel rounded-2xl landscape-short:rounded-xl p-4 flex flex-col gap-3 pointer-events-auto"
     >
@@ -69,9 +71,11 @@ export const StaffAndUpgradesPanel: React.FC<StaffAndUpgradesPanelProps> = ({
       </div>
 
       {/* Clean Segmented Tabs */}
-      <div className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#EFE9DA] shrink-0">
+      <div role="tablist" aria-label="Equipe e upgrades" className="grid grid-cols-2 gap-1 p-1 rounded-xl bg-[#EFE9DA] shrink-0">
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'staff'}
           data-gamepad-tab
           data-gamepad-tab-active={tab === 'staff' ? 'true' : 'false'}
           onClick={() => setTab('staff')}
@@ -85,6 +89,8 @@ export const StaffAndUpgradesPanel: React.FC<StaffAndUpgradesPanelProps> = ({
         </button>
         <button
           type="button"
+          role="tab"
+          aria-selected={tab === 'upgrades'}
           data-gamepad-tab
           data-gamepad-tab-active={tab === 'upgrades' ? 'true' : 'false'}
           onClick={() => setTab('upgrades')}
@@ -159,6 +165,7 @@ export const StaffAndUpgradesPanel: React.FC<StaffAndUpgradesPanelProps> = ({
                     ) : (
                       <button
                         type="button"
+                        aria-label={`Contratar ${def.title} por R$ ${def.hireCost}, salário de R$ ${def.dailyWage} por dia`}
                         onClick={() => onHireStaff(role)}
                         disabled={!canAfford}
                         className="park-btn h-10 sm:h-8 px-3 rounded-lg bg-[#22A06B] hover:bg-[#1B8759] disabled:opacity-45 text-[#FFFDF7] text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer whitespace-nowrap shrink-0"
@@ -192,15 +199,39 @@ export const StaffAndUpgradesPanel: React.FC<StaffAndUpgradesPanelProps> = ({
                           {member.taskLabel} ({member.tasksCompleted} feitos)
                         </div>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => onFireStaff(member.id)}
-                        title={`Demitir ${member.name}`}
-                        aria-label={`Demitir ${member.name}`}
-                        className="park-btn h-10 w-10 sm:h-8 sm:w-8 rounded-lg bg-[#FEE2E2] hover:bg-[#FECACA] text-[#B91C1C] inline-flex items-center justify-center cursor-pointer shrink-0"
-                      >
-                        <UserMinus className="w-3.5 h-3.5" />
-                      </button>
+                      {confirmFireId === member.id ? (
+                        <span className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              onFireStaff(member.id);
+                              setConfirmFireId(null);
+                            }}
+                            aria-label={`Confirmar demissão de ${member.name}`}
+                            className="park-btn h-9 sm:h-8 px-2 rounded-lg bg-[#DC2626] hover:bg-[#B91C1C] text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            Demitir
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => setConfirmFireId(null)}
+                            aria-label={`Cancelar demissão de ${member.name}`}
+                            className="park-btn h-9 sm:h-8 px-2 rounded-lg bg-[#EFE9DA] text-[#2B2A27] text-[11px] font-semibold cursor-pointer"
+                          >
+                            Não
+                          </button>
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmFireId(member.id)}
+                          title={`Demitir ${member.name}`}
+                          aria-label={`Demitir ${member.name}, ${def.title}`}
+                          className="park-btn h-10 w-10 sm:h-8 sm:w-8 rounded-lg bg-[#FEE2E2] hover:bg-[#FECACA] text-[#B91C1C] inline-flex items-center justify-center cursor-pointer shrink-0"
+                        >
+                          <UserMinus className="w-3.5 h-3.5" />
+                        </button>
+                      )}
                     </div>
                   );
                 })}
@@ -269,6 +300,7 @@ export const StaffAndUpgradesPanel: React.FC<StaffAndUpgradesPanelProps> = ({
                   ) : (
                     <button
                       type="button"
+                      aria-label={`Comprar ${def.name} nível ${level + 1} por R$ ${nextCost}: ${def.levelSummaries[level]}`}
                       onClick={() => onUpgradeService(key)}
                       disabled={!canAfford}
                       className="park-btn w-full h-10 sm:h-9 px-3 rounded-lg bg-[#2563EB] hover:bg-[#1D4ED8] disabled:opacity-45 text-[#FFFDF7] text-xs font-bold inline-flex items-center justify-between gap-2 cursor-pointer"
@@ -291,3 +323,7 @@ export const StaffAndUpgradesPanel: React.FC<StaffAndUpgradesPanelProps> = ({
     </aside>
   );
 };
+
+// Memo: o App re-renderiza a cada snapshot do HUD; painéis só refazem
+// o trabalho quando as props deles realmente mudam.
+export const StaffAndUpgradesPanel = React.memo(StaffAndUpgradesPanelComponent);

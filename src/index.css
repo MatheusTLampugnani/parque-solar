@@ -6,9 +6,14 @@
 
 @layer base {
   :root {
-    --font-display: 'Fredoka', ui-rounded, system-ui, sans-serif;
-    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
-    --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+    /* Fontes do Google são enfeite progressivo (precacheadas pelo SW quando
+       possível); offline/sem rede o jogo usa as fontes do sistema. */
+    --font-display: 'Fredoka', ui-rounded, 'Segoe UI', system-ui, -apple-system, Roboto,
+      'Helvetica Neue', Arial, sans-serif;
+    --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, 'Segoe UI', Roboto,
+      'Helvetica Neue', Arial, sans-serif;
+    --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Consolas, 'Liberation Mono',
+      monospace;
   }
 
   html,
@@ -82,4 +87,24 @@
   outline: 2.5px solid #e54d3c;
   outline-offset: 2px;
   box-shadow: 0 0 0 4px rgba(242, 169, 34, 0.32);
+}
+
+/* Foco visível para navegação por teclado (Tab) em qualquer controle.
+   :focus-visible não aparece no clique do mouse, então não polui o jogo. */
+button:focus-visible,
+a[href]:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+[role='button']:focus-visible,
+[tabindex]:focus-visible {
+  outline: 2.5px solid #e54d3c;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 4px rgba(242, 169, 34, 0.32);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .park-btn {
+    transition: none;
+  }
 }

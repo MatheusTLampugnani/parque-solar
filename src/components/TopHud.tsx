@@ -48,7 +48,7 @@ interface TopHudProps {
   onOpenMenu: () => void;
 }
 
-export const TopHud: React.FC<TopHudProps> = ({
+const TopHudComponent: React.FC<TopHudProps> = ({
   hud,
   muted,
   levelsOpen,
@@ -133,6 +133,8 @@ export const TopHud: React.FC<TopHudProps> = ({
         <div className="park-panel rounded-xl landscape-short:rounded-lg px-1.5 sm:px-2 landscape-short:px-1.5 py-1 sm:py-1.5 landscape-short:py-0.5 flex items-center gap-1 sm:gap-2 landscape-short:gap-1 pointer-events-auto min-h-[44px] landscape-short:min-h-[34px] flex-1 min-w-0 sm:flex-initial sm:max-w-[70vw] landscape-short:flex-1 landscape-short:max-w-none overflow-x-auto no-scrollbar touch-scroll-x">
           <button
             type="button"
+            aria-pressed={financeOpen}
+            aria-label={`Finanças do parque. Saldo atual: ${moneyStr}. ${financeOpen ? 'Fechar' : 'Abrir'} relatório (F)`}
             onClick={onToggleFinance}
             className={`park-btn inline-flex items-center gap-1 sm:gap-1.5 landscape-short:gap-1 px-2 landscape-short:px-1.5 min-h-[34px] sm:min-h-[30px] landscape-short:min-h-[26px] rounded-lg landscape-short:rounded-md cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27] ${
               financeOpen
@@ -147,7 +149,7 @@ export const TopHud: React.FC<TopHudProps> = ({
 
           <div className="w-px h-5 landscape-short:h-4 bg-[#E3DBC9] shrink-0" aria-hidden="true" />
 
-          <div className="flex items-center gap-1 whitespace-nowrap shrink-0 px-0.5" title="Visitantes no parque">
+          <div className="flex items-center gap-1 whitespace-nowrap shrink-0 px-0.5" title="Visitantes no parque" role="img" aria-label={`${hud.visitorCount} visitantes no parque`}>
             <Users className="w-3.5 h-3.5 text-[#2E86DE]" />
             <span className="font-mono-num text-xs sm:text-sm landscape-short:text-xs font-bold text-[#2B2A27]">
               {hud.visitorCount}
@@ -156,7 +158,7 @@ export const TopHud: React.FC<TopHudProps> = ({
 
           <div className="w-px h-5 landscape-short:h-4 bg-[#E3DBC9] shrink-0" aria-hidden="true" />
 
-          <div className="flex items-center gap-1 whitespace-nowrap shrink-0 px-0.5" title="Satisfação do parque (0 a 100)">
+          <div className="flex items-center gap-1 whitespace-nowrap shrink-0 px-0.5" title="Satisfação do parque (0 a 100)" role="img" aria-label={`Satisfação do parque: ${hud.parkRating} de 100`}>
             <Smile className={`w-3.5 h-3.5 ${ratingColor}`} />
             <span className={`font-mono-num text-xs sm:text-sm landscape-short:text-xs font-bold ${ratingColor}`}>
               {hud.parkRating}
@@ -177,6 +179,8 @@ export const TopHud: React.FC<TopHudProps> = ({
 
           <button
             type="button"
+            aria-pressed={levelsOpen}
+            aria-label={`Nível ${hud.parkLevel}, ${hud.parkLevelTitle}. ${levelsOpen ? 'Fechar' : 'Ver'} desbloqueios e progresso (P)`}
             onClick={onToggleLevels}
             className={`park-btn inline-flex items-center gap-1 sm:gap-1.5 landscape-short:gap-1 px-2 landscape-short:px-1.5 min-h-[34px] sm:min-h-[30px] landscape-short:min-h-[26px] rounded-lg landscape-short:rounded-md text-xs landscape-short:text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27] ${
               levelsOpen
@@ -208,6 +212,8 @@ export const TopHud: React.FC<TopHudProps> = ({
 
           <button
             type="button"
+            aria-pressed={missionsOpen}
+            aria-label={`Missões do parque${hud.claimableMissionCount > 0 ? `, ${hud.claimableMissionCount} recompensa(s) para resgatar` : ''}. ${missionsOpen ? 'Fechar' : 'Abrir'} (O)`}
             onClick={onToggleMissions}
             className={`park-btn relative inline-flex items-center gap-1 sm:gap-1.5 landscape-short:gap-1 px-2 landscape-short:px-1.5 min-h-[34px] sm:min-h-[30px] landscape-short:min-h-[26px] rounded-lg landscape-short:rounded-md text-xs landscape-short:text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27] ${
               missionsOpen
@@ -227,6 +233,7 @@ export const TopHud: React.FC<TopHudProps> = ({
 
           <button
             type="button"
+            aria-label={`Preço da entrada do parque: R$ ${hud.entrancePrice}. Ajustar preço da entrada`}
             onClick={onOpenEntrance}
             className="park-btn inline-flex sm:hidden xl:inline-flex landscape-short:inline-flex items-center gap-1 sm:gap-1.5 landscape-short:gap-1 px-2 landscape-short:px-1.5 min-h-[34px] sm:min-h-[30px] landscape-short:min-h-[26px] rounded-lg landscape-short:rounded-md bg-[#F6F1E4] hover:bg-[#ECE4D2] text-[#2B2A27] text-xs landscape-short:text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27]"
             title="Ajustar preço da entrada geral"
@@ -237,6 +244,8 @@ export const TopHud: React.FC<TopHudProps> = ({
 
           <button
             type="button"
+            aria-pressed={staffOpen}
+            aria-label={`Equipe, ${hud.staff.length} funcionário(s). ${staffOpen ? 'Fechar' : 'Contratar e ver upgrades'} (E)`}
             onClick={onToggleStaff}
             className={`park-btn inline-flex items-center gap-1 sm:gap-1.5 landscape-short:gap-1 px-2 landscape-short:px-1.5 min-h-[34px] sm:min-h-[30px] landscape-short:min-h-[26px] rounded-lg landscape-short:rounded-md text-xs landscape-short:text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27] ${
               staffOpen
@@ -252,6 +261,8 @@ export const TopHud: React.FC<TopHudProps> = ({
 
           <button
             type="button"
+            aria-pressed={reviewsOpen}
+            aria-label={`Avaliações dos visitantes, ${hud.reviews.length} opinião(ões). ${reviewsOpen ? 'Fechar' : 'Abrir'} (V)`}
             onClick={onToggleReviews}
             className={`park-btn inline-flex items-center gap-1 sm:gap-1.5 landscape-short:gap-1 px-2 landscape-short:px-1.5 min-h-[34px] sm:min-h-[30px] landscape-short:min-h-[26px] rounded-lg landscape-short:rounded-md text-xs landscape-short:text-[11px] font-semibold cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27] ${
               reviewsOpen
@@ -269,7 +280,7 @@ export const TopHud: React.FC<TopHudProps> = ({
         {/* Right Cluster: Compact Speed Cycle + Menu on Mobile; Full Controls on sm+ */}
         <div className="flex items-center gap-1.5 sm:gap-2 landscape-short:gap-1.5 pointer-events-auto shrink-0">
           {saveFeedback && (
-            <div className="hidden sm:block landscape-short:hidden park-panel rounded-lg px-3 py-1.5 text-xs font-semibold text-[#15803D] whitespace-nowrap shrink-0">
+            <div role="status" aria-live="polite" className="hidden sm:block landscape-short:hidden park-panel rounded-lg px-3 py-1.5 text-xs font-semibold text-[#15803D] whitespace-nowrap shrink-0">
               {saveFeedback}
             </div>
           )}
@@ -279,7 +290,7 @@ export const TopHud: React.FC<TopHudProps> = ({
             <button
               type="button"
               onClick={cycleMobileSpeed}
-              aria-label="Alternar velocidade do tempo"
+              aria-label={`Velocidade do tempo: ${hud.speed === 0 ? 'pausado' : `${hud.speed}x`}. Toque para alternar (1x, 2x, 4x, pausado)`}
               title="Toque para alternar velocidade (1x, 2x, 4x, Pausado)"
               className={`park-btn h-9 landscape-short:h-7 min-w-[40px] landscape-short:min-w-[34px] px-2 landscape-short:px-1.5 rounded-lg landscape-short:rounded-md inline-flex items-center justify-center gap-1 text-xs font-bold cursor-pointer shrink-0 ${
                 hud.speed === 0
@@ -348,32 +359,36 @@ export const TopHud: React.FC<TopHudProps> = ({
               <span className="font-mono-num text-[#2B2A27]">{timeStr}</span>
             </div>
 
-            <div className="flex items-center bg-[#EFE9DA] rounded-lg landscape-short:rounded-md p-0.5 gap-0.5">
+            <div role="group" aria-label="Velocidade do tempo" className="flex items-center bg-[#EFE9DA] rounded-lg landscape-short:rounded-md p-0.5 gap-0.5">
               <SpeedButton
                 active={hud.speed === 0}
                 label="Pausar (Espaço)"
-                onClick={() => onSetSpeed(0)}
+                speed={0}
+                onSetSpeed={onSetSpeed}
               >
                 <Pause className="w-3.5 h-3.5" />
               </SpeedButton>
               <SpeedButton
                 active={hud.speed === 1}
                 label="Velocidade normal (1x)"
-                onClick={() => onSetSpeed(1)}
+                speed={1}
+                onSetSpeed={onSetSpeed}
               >
                 <Play className="w-3.5 h-3.5" />
               </SpeedButton>
               <SpeedButton
                 active={hud.speed === 2}
                 label="Rápido (2x)"
-                onClick={() => onSetSpeed(2)}
+                speed={2}
+                onSetSpeed={onSetSpeed}
               >
                 <span className="font-mono-num text-xs landscape-short:text-[11px] font-bold">2x</span>
               </SpeedButton>
               <SpeedButton
                 active={hud.speed === 4}
                 label="Muito rápido (4x)"
-                onClick={() => onSetSpeed(4)}
+                speed={4}
+                onSetSpeed={onSetSpeed}
               >
                 <FastForward className="w-3.5 h-3.5" />
               </SpeedButton>
@@ -410,6 +425,7 @@ export const TopHud: React.FC<TopHudProps> = ({
               type="button"
               onClick={onSave}
               className="park-btn h-9 landscape-short:h-7 px-2 landscape-short:px-1.5 rounded-lg landscape-short:rounded-md hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center gap-1.5 text-xs font-semibold cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27]"
+              aria-label={cloudUser ? 'Salvar progresso na nuvem e no navegador' : 'Salvar progresso neste aparelho'}
               title={cloudUser ? 'Salvar progresso na nuvem e no navegador' : 'Salvar progresso localmente'}
             >
               <Save className="w-4 h-4 landscape-short:w-3.5 landscape-short:h-3.5 text-[#22A06B]" />
@@ -421,7 +437,8 @@ export const TopHud: React.FC<TopHudProps> = ({
               onClick={onToggleMute}
               className="park-btn h-9 w-9 landscape-short:h-7 landscape-short:w-7 rounded-lg landscape-short:rounded-md hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27]"
               title={muted ? 'Ativar som' : 'Silenciar som'}
-              aria-label={muted ? 'Ativar som' : 'Silenciar som'}
+              aria-pressed={!muted}
+              aria-label={muted ? 'Som desativado. Ativar som' : 'Som ativado. Silenciar som'}
             >
               {muted ? (
                 <VolumeX className="w-4 h-4 landscape-short:w-3.5 landscape-short:h-3.5 text-[#8A8375]" />
@@ -435,7 +452,7 @@ export const TopHud: React.FC<TopHudProps> = ({
               onClick={onOpenMenu}
               className="park-btn h-9 w-9 landscape-short:h-7 landscape-short:w-7 rounded-lg landscape-short:rounded-md hover:bg-[#F2ECDE] text-[#2B2A27] inline-flex items-center justify-center cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27]"
               title="Menu e controles (Esc)"
-              aria-label="Menu"
+              aria-label="Menu de pausa e controles (Esc)"
             >
               <Menu className="w-4 h-4 landscape-short:w-3.5 landscape-short:h-3.5" />
             </button>
@@ -446,7 +463,7 @@ export const TopHud: React.FC<TopHudProps> = ({
       {/* Mobile & Landscape-short Save / Feedback Toast (never squeezes top bar) */}
       {saveFeedback && (
         <div className="sm:hidden landscape-short:block fixed top-[max(3.75rem,calc(env(safe-area-inset-top)+3.25rem))] landscape-short:top-[max(2.75rem,calc(env(safe-area-inset-top)+2.4rem))] left-1/2 -translate-x-1/2 z-30 pointer-events-none">
-          <div className="park-panel rounded-xl px-3.5 py-1.5 text-xs font-semibold text-[#15803D] whitespace-nowrap">
+          <div role="status" aria-live="polite" className="park-panel rounded-xl px-3.5 py-1.5 text-xs font-semibold text-[#15803D] whitespace-nowrap">
             {saveFeedback}
           </div>
         </div>
@@ -458,16 +475,19 @@ export const TopHud: React.FC<TopHudProps> = ({
 interface SpeedButtonProps {
   active: boolean;
   label: string;
-  onClick: () => void;
+  speed: GameSpeed;
+  onSetSpeed: (speed: GameSpeed) => void;
   children: React.ReactNode;
 }
 
-const SpeedButton: React.FC<SpeedButtonProps> = ({ active, label, onClick, children }) => (
+const SpeedButton: React.FC<SpeedButtonProps> = React.memo(
+  ({ active, label, speed, onSetSpeed, children }) => (
   <button
     type="button"
-    onClick={onClick}
+    onClick={() => onSetSpeed(speed)}
     title={label}
     aria-label={label}
+    aria-pressed={active}
     className={`park-btn h-8 landscape-short:h-6 min-w-[30px] landscape-short:min-w-[26px] px-1.5 landscape-short:px-1 rounded-md inline-flex items-center justify-center cursor-pointer shrink-0 focus-visible:outline-2 focus-visible:outline-[#2B2A27] ${
       active
         ? 'bg-[#E54D3C] text-[#FFFDF7] shadow-xs'
@@ -476,4 +496,9 @@ const SpeedButton: React.FC<SpeedButtonProps> = ({ active, label, onClick, child
   >
     {children}
   </button>
+  )
 );
+
+// Memo: o App re-renderiza a cada snapshot do HUD; painéis só refazem
+// o trabalho quando as props deles realmente mudam.
+export const TopHud = React.memo(TopHudComponent);

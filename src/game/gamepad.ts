@@ -163,6 +163,17 @@ function isButtonPressed(gp: Gamepad, idx: number): boolean {
   return b.pressed || b.value > 0.5;
 }
 
+function hasAnyButtonPressed(gp: Gamepad): boolean {
+  for (let i = 0; i < BUTTON_COUNT; i++) {
+    if (isButtonPressed(gp, i)) return true;
+  }
+  return false;
+}
+
+function finiteAxis(value: number | undefined): number {
+  return typeof value === 'number' && Number.isFinite(value) ? value : 0;
+}
+
 export class GamepadManager {
   private prevPressed: boolean[] = new Array(BUTTON_COUNT).fill(false);
   private holdTimers: number[] = new Array(BUTTON_COUNT).fill(0);
@@ -172,6 +183,19 @@ export class GamepadManager {
   private stickTimers = { up: 0, down: 0, left: 0, right: 0 };
 
   private activeIndex: number | null = null;
+  private activeKey: string | null = null;
+
+  private adoptGamepad(gp: Gamepad): Gamepad {
+    const key = `${gp.index}:${gp.id}`;
+    if (key !== this.activeKey) {
+      // Troca de controle: zera edge-state/timers para botão segurado no
+      // controle antigo não virar input fantasma (ou repeat preso) no novo.
+      if (this.activeKey !== null) this.reset();
+      this.activeKey = key;
+      this.activeIndex = gp.index;
+    }
+    return gp;
+  }
 
   public getPrimaryGamepad(): Gamepad | null {
     if (typeof navigator === 'undefined' || typeof navigator.getGamepads !== 'function') {
@@ -182,17 +206,29 @@ export class GamepadManager {
 
     if (this.activeIndex !== null) {
       const current = pads[this.activeIndex];
-      if (current && current.connected) return current;
+      if (current && current.connected) {
+        // Outro controle apertando botão assume: o primeiro conectado não
+        // vence para sempre se o jogador trocou de controle.
+        if (!hasAnyButtonPressed(current)) {
+          for (let i = 0; i < pads.length; i++) {
+            const other = pads[i];
+            if (other && other.connected && i !== this.activeIndex && hasAnyButtonPressed(other)) {
+              return this.adoptGamepad(other);
+            }
+          }
+        }
+        return this.adoptGamepad(current);
+      }
     }
 
     for (let i = 0; i < pads.length; i++) {
       const gp = pads[i];
       if (gp && gp.connected) {
-        this.activeIndex = i;
-        return gp;
+        return this.adoptGamepad(gp);
       }
     }
     this.activeIndex = null;
+    this.activeKey = null;
     return null;
   }
 
@@ -205,6 +241,9 @@ export class GamepadManager {
   }
 
   public poll(dt: number): GamepadFrame {
+    // dt inválido (NaN/negativo/aba suspensa) não pode travar nem disparar
+    // repeats: clamp para um frame plausível.
+    const safeDt = Number.isFinite(dt) ? Math.min(Math.max(dt, 0), 0.1) : 0;
     const gp = this.getPrimaryGamepad();
     if (!gp) {
       this.reset();
@@ -243,7 +282,7 @@ export class GamepadManager {
           this.holdTimers[i] = 0;
           this.repeatFired[i] = false;
         } else {
-          this.holdTimers[i] += dt;
+          this.holdTimers[i] += safeDt;
           const threshold = this.repeatFired[i] ? REPEAT_INTERVAL : REPEAT_INITIAL_DELAY;
           if (this.holdTimers[i] >= threshold) {
             this.holdTimers[i] = 0;
@@ -258,10 +297,10 @@ export class GamepadManager {
       this.prevPressed[i] = down;
     }
 
-    const rawLx = gp.axes[0] ?? 0;
-    const rawLy = gp.axes[1] ?? 0;
-    const rawRx = gp.axes[2] ?? 0;
-    const rawRy = gp.axes[3] ?? 0;
+    const rawLx = finiteAxis(gp.axes[0]);
+    const rawLy = finiteAxis(gp.axes[1]);
+    const rawRx = finiteAxis(gp.axes[2]);
+    const rawRy = finiteAxis(gp.axes[3]);
 
     const left = applyRadialDeadzone(rawLx, rawLy, STICK_DEADZONE);
     const right = applyRadialDeadzone(rawRx, rawRy, STICK_DEADZONE);
@@ -277,7 +316,7 @@ export class GamepadManager {
           fire = true;
           this.stickTimers[key] = 0;
         } else {
-          this.stickTimers[key] += dt;
+          this.stickTimers[key] += safeDt;
           if (this.stickTimers[key] >= REPEAT_INITIAL_DELAY) {
             this.stickTimers[key] = REPEAT_INITIAL_DELAY - REPEAT_INTERVAL;
             fire = true;
@@ -352,7 +391,12 @@ export class GamepadManager {
               : { duration: 110, weakMagnitude: 0.52, strongMagnitude: 0.24 };
 
     try {
-      void actuator.playEffect('dual-rumble', cfg);
+      const result = actuator.playEffect('dual-rumble', cfg);
+      // playEffect rejeita em alguns navegadores (sem gesto, aba oculta):
+      // sem catch vira unhandled rejection no console.
+      if (result && typeof result.catch === 'function') {
+        result.catch(() => {});
+      }
     } catch {
       // Ignore browsers/devices without dual-rumble support
     }

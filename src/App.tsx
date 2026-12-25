@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
   Camera,
@@ -161,6 +161,12 @@ export default function App() {
   const [titleSelectedSlot, setTitleSelectedSlot] = useState<number>(
     () => listSaveSlots().find((s) => s.exists)?.slot ?? 1
   );
+  const [graphicsError, setGraphicsError] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(
+    () => typeof navigator === 'undefined' || navigator.onLine
+  );
+  const [showBackOnline, setShowBackOnline] = useState(false);
+  const [updateAvailable, setUpdateAvailable] = useState(false);
   const [gamepadConnected, setGamepadConnected] = useState<boolean>(false);
   const [gamepadActive, setGamepadActive] = useState<boolean>(false);
   const [gamepadFamily, setGamepadFamily] = useState<GamepadFamily>('generic');
@@ -210,9 +216,47 @@ export default function App() {
     }
   }, []);
 
+  // Agrupa syncs de arrastar (pintar caminho/demolir tile a tile) em no
+  // máximo um snapshot por frame, em vez de um setState por tile pintado.
+  const hudSyncRafRef = useRef<number | null>(null);
+  const scheduleSyncHud = useCallback(() => {
+    if (hudSyncRafRef.current !== null) return;
+    hudSyncRafRef.current = window.requestAnimationFrame(() => {
+      hudSyncRafRef.current = null;
+      syncHud();
+    });
+  }, [syncHud]);
+
+  useEffect(
+    () => () => {
+      if (hudSyncRafRef.current !== null) {
+        window.cancelAnimationFrame(hudSyncRafRef.current);
+      }
+    },
+    []
+  );
+
   const refreshSlots = useCallback(() => {
     setSaveSlots(listSaveSlots());
   }, []);
+
+  // Dedup de sync de sessão: getSession + onAuthStateChange + visibility
+  // chamavam applySessionUser várias vezes para o mesmo usuário (inclusive
+  // a cada TOKEN_REFRESHED), gerando "Sincronizando..." e syncs repetidos.
+  const cloudUserIdRef = useRef<string | null | undefined>(undefined);
+  const cloudSyncInFlightRef = useRef<Promise<void> | null>(null);
+  const cloudSyncQueuedRef = useRef<{
+    user: { id: string; email?: string; user_metadata?: Record<string, unknown> };
+  } | null>(null);
+  const lastCloudSyncAtRef = useRef(0);
+  const cloudSyncFailedRef = useRef(false);
+  const applySessionUserRef = useRef<
+    | ((
+        user: { id: string; email?: string; user_metadata?: Record<string, unknown> } | null,
+        options?: { force?: boolean }
+      ) => Promise<void>)
+    | null
+  >(null);
 
   useEffect(() => {
     if (!supabase) return;
@@ -231,24 +275,17 @@ export default function App() {
       window.history.replaceState({}, document.title, window.location.pathname);
     }
 
-    const applySessionUser = async (user: { id: string; email?: string; user_metadata?: Record<string, unknown> } | null) => {
-      if (!active) return;
-      if (!user) {
-        setCloudUserId(null);
-        setCloudUser(null);
-        setCloudSyncing(false);
-        return;
-      }
-      const metaName =
-        typeof user.user_metadata?.full_name === 'string'
-          ? user.user_metadata.full_name
-          : typeof user.user_metadata?.name === 'string'
-            ? user.user_metadata.name
-            : undefined;
-      setCloudError(null);
-      setCloudUser({ id: user.id, email: user.email, name: metaName });
+    type SessionUser = {
+      id: string;
+      email?: string;
+      user_metadata?: Record<string, unknown>;
+    };
+
+    const runSync = async (user: SessionUser): Promise<void> => {
       setCloudSyncing(true);
       const syncRes = await syncAllSlotsWithCloud(user.id);
+      lastCloudSyncAtRef.current = Date.now();
+      cloudSyncFailedRef.current = Boolean(syncRes.error);
       if (active) {
         setCloudSyncing(false);
         if (syncRes.error) {
@@ -260,6 +297,73 @@ export default function App() {
         }
       }
     };
+
+    const applySessionUser = async (
+      user: SessionUser | null,
+      options?: { force?: boolean }
+    ): Promise<void> => {
+      if (!active) return;
+      if (!user) {
+        if (cloudUserIdRef.current === null) return; // já deslogado: nada muda
+        cloudUserIdRef.current = null;
+        cloudSyncQueuedRef.current = null;
+        setCloudUserId(null);
+        setCloudUser(null);
+        setCloudSyncing(false);
+        return;
+      }
+
+      const metaName =
+        typeof user.user_metadata?.full_name === 'string'
+          ? user.user_metadata.full_name
+          : typeof user.user_metadata?.name === 'string'
+            ? user.user_metadata.name
+            : undefined;
+      const sameUser = cloudUserIdRef.current === user.id;
+      cloudUserIdRef.current = user.id;
+      setCloudError(null);
+      setCloudUser((prev) => {
+        const email = user.email ?? (prev?.id === user.id ? prev.email : undefined);
+        const name = metaName ?? (prev?.id === user.id ? prev.name : undefined);
+        return prev && prev.id === user.id && prev.email === email && prev.name === name
+          ? prev
+          : { id: user.id, email, name };
+      });
+
+      // Mesmo usuário já sincronizado (TOKEN_REFRESHED, INITIAL_SESSION
+      // duplicado etc.): não sincroniza de novo. Force (voltar à aba /
+      // reconectar) respeita um respiro de 60s, salvo se o último falhou.
+      if (sameUser && !cloudSyncFailedRef.current) {
+        if (!options?.force) return;
+        if (Date.now() - lastCloudSyncAtRef.current < 60_000) return;
+      }
+
+      if (cloudSyncInFlightRef.current) {
+        // Sync em andamento: mesmo usuário espera o atual; usuário diferente
+        // entra na fila (só o mais recente importa).
+        if (sameUser) return cloudSyncInFlightRef.current;
+        cloudSyncQueuedRef.current = { user };
+        return cloudSyncInFlightRef.current;
+      }
+
+      const task = (async () => {
+        await runSync(user);
+        const queued = cloudSyncQueuedRef.current;
+        cloudSyncQueuedRef.current = null;
+        if (queued && queued.user.id !== user.id && active) {
+          await runSync(queued.user);
+        }
+      })();
+      cloudSyncInFlightRef.current = task;
+      try {
+        await task;
+      } finally {
+        if (cloudSyncInFlightRef.current === task) {
+          cloudSyncInFlightRef.current = null;
+        }
+      }
+    };
+    applySessionUserRef.current = applySessionUser;
 
     void sb.auth.getSession().then(async ({ data, error }) => {
       if (error && active) {
@@ -293,7 +397,12 @@ export default function App() {
       }
     });
 
-    const { data: sub } = sb.auth.onAuthStateChange((_event, session) => {
+    const { data: sub } = sb.auth.onAuthStateChange((event, session) => {
+      // Refresh de token / atualização de perfil não mudam o usuário:
+      // nunca disparam sync (só atualizam os dados exibidos, via dedup).
+      if (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+        if (session?.user && cloudUserIdRef.current === session.user.id) return;
+      }
       void applySessionUser(session?.user ?? null);
     });
 
@@ -301,14 +410,7 @@ export default function App() {
       if (document.visibilityState === 'visible' && screenRef.current === 'TITLE_MENU') {
         void sb.auth.getSession().then(({ data }) => {
           if (data.session?.user && active) {
-            void syncAllSlotsWithCloud(data.session.user.id).then((res) => {
-              if (active) {
-                if (res.error) {
-                  setCloudError(`Erro ao sincronizar saves: ${res.error}`);
-                }
-                refreshSlots();
-              }
-            });
+            void applySessionUser(data.session.user, { force: true });
           }
         });
       }
@@ -336,6 +438,7 @@ export default function App() {
     // signOutCloud faz flush dos pendentes antes de sair; se algo não
     // confirmou, avisa em vez de descartar em silêncio.
     const res = await signOutCloud();
+    cloudUserIdRef.current = null;
     setCloudUser(null);
     setCloudError(
       res.ok
@@ -366,6 +469,56 @@ export default function App() {
     saveToastTimerRef.current = window.setTimeout(() => {
       setSaveFeedback(null);
     }, 2200);
+  }, []);
+
+  // Indicador offline/online + fila cloud ao reconectar: sem este gatilho,
+  // saves pendentes só subiam no próximo autosave/login.
+  useEffect(() => {
+    let backOnlineTimer: number | null = null;
+    const handleOffline = () => {
+      setIsOnline(false);
+      setShowBackOnline(false);
+    };
+    const handleOnline = () => {
+      setIsOnline(true);
+      setShowBackOnline(true);
+      if (backOnlineTimer) window.clearTimeout(backOnlineTimer);
+      backOnlineTimer = window.setTimeout(() => setShowBackOnline(false), 4000);
+      void flushCloudSaves().then((res) => {
+        if (res.error) {
+          setCloudError(`Erro ao sincronizar saves: ${res.error}`);
+        } else if (res.syncedCount > 0) {
+          setCloudError(null);
+          flashSaveFeedback('Conexão restabelecida — saves sincronizados!');
+          refreshSlots();
+        }
+      });
+      // Na tela inicial, reconectar também puxa novidades da nuvem
+      // (com o dedup/throttle de applySessionUser).
+      const userId = cloudUserIdRef.current;
+      if (userId && screenRef.current === 'TITLE_MENU') {
+        void applySessionUserRef.current?.({ id: userId }, { force: true });
+      }
+    };
+    window.addEventListener('offline', handleOffline);
+    window.addEventListener('online', handleOnline);
+    return () => {
+      window.removeEventListener('offline', handleOffline);
+      window.removeEventListener('online', handleOnline);
+      if (backOnlineTimer) window.clearTimeout(backOnlineTimer);
+    };
+  }, [flashSaveFeedback, refreshSlots]);
+
+  // Nova versão do service worker esperando: a UI oferece atualizar sem
+  // quebrar a sessão aberta (ver main.tsx).
+  useEffect(() => {
+    const handleUpdate = () => setUpdateAvailable(true);
+    window.addEventListener('parque-solar:update-available', handleUpdate);
+    return () => window.removeEventListener('parque-solar:update-available', handleUpdate);
+  }, []);
+
+  const handleApplyUpdate = useCallback(() => {
+    window.dispatchEvent(new CustomEvent('parque-solar:apply-update'));
   }, []);
 
   const setTool = useCallback(
@@ -808,14 +961,111 @@ export default function App() {
     zoomCamera3D(camera3dRef.current, -delta * 16);
   }, []);
 
+  const handleSignInGoogleClick = useCallback(() => {
+    void handleSignInGoogle();
+  }, [handleSignInGoogle]);
+  const handleSignOutCloudClick = useCallback(() => {
+    void handleSignOutCloud();
+  }, [handleSignOutCloud]);
+  const handleToggleFinance = useCallback(
+    () => handleToggleDrawer('finance'),
+    [handleToggleDrawer]
+  );
+  const handleToggleMissions = useCallback(
+    () => handleToggleDrawer('missions'),
+    [handleToggleDrawer]
+  );
+  const handleToggleLevels = useCallback(
+    () => handleToggleDrawer('levels'),
+    [handleToggleDrawer]
+  );
+  const handleToggleStaff = useCallback(
+    () => handleToggleDrawer('staff'),
+    [handleToggleDrawer]
+  );
+  const handleToggleReviews = useCallback(
+    () => handleToggleDrawer('reviews'),
+    [handleToggleDrawer]
+  );
+  const handleCloseDrawer = useCallback(() => setRightDrawer('none'), []);
+  const handleCloseInspector = useCallback(() => {
+    if (simRef.current) simRef.current.selection = null;
+    syncHud();
+  }, [syncHud]);
+  const handleOpenMenu = useCallback(() => {
+    sound.playClick();
+    setScreenMode(screenRef.current === 'PAUSED' ? 'PLAYING' : 'PAUSED');
+  }, [setScreenMode]);
+  const handleResume = useCallback(() => {
+    sound.playClick();
+    setScreenMode('PLAYING');
+  }, [setScreenMode]);
+  const handleNewParkActiveSlot = useCallback(
+    (mode: GameMode) => handleStartNewSlot(simRef.current!.activeSlot, mode),
+    [handleStartNewSlot]
+  );
+
+  // Cena 3D com fallback amigável: sem WebGL (ou com contexto perdido) o
+  // jogador vê uma explicação em pt-BR com botão de recarregar, nunca uma
+  // tela branca silenciosa — nem na tela inicial.
   useEffect(() => {
-    if (!canvas3dRef.current) return;
-    const scene3d = new ParkScene3D(canvas3dRef.current);
-    scene3dRef.current = scene3d;
-    scene3d.resize(window.innerWidth, window.innerHeight);
-    return () => {
-      scene3d.dispose();
+    const canvas = canvas3dRef.current;
+    if (!canvas) return;
+    let scene3d: ParkScene3D | null = null;
+
+    const createScene = (): boolean => {
+      try {
+        scene3d = new ParkScene3D(canvas);
+        scene3dRef.current = scene3d;
+        scene3d.resize(window.innerWidth, window.innerHeight);
+        setGraphicsError(null);
+        return true;
+      } catch (err) {
+        console.error('Falha ao iniciar o WebGL do Parque Solar:', err);
+        scene3d = null;
+        scene3dRef.current = null;
+        setGraphicsError(
+          'Não conseguimos iniciar os gráficos 3D (WebGL) neste aparelho/navegador.'
+        );
+        return false;
+      }
+    };
+
+    const handleContextLost = (event: Event) => {
+      // preventDefault permite o navegador restaurar o contexto depois.
+      event.preventDefault();
+      setGraphicsError(
+        'Os gráficos 3D foram interrompidos pelo aparelho (contexto WebGL perdido).'
+      );
+    };
+    const handleContextRestored = () => {
+      // Recria a cena sobre o contexto restaurado; se falhar, o fallback
+      // com botão de recarregar continua na tela.
+      try {
+        scene3d?.dispose();
+      } catch {
+        /* contexto já morto: nada a descartar */
+      }
+      scene3d = null;
       scene3dRef.current = null;
+      createScene();
+    };
+
+    canvas.addEventListener('webglcontextlost', handleContextLost);
+    canvas.addEventListener('webglcontextrestored', handleContextRestored);
+    createScene();
+
+    return () => {
+      canvas.removeEventListener('webglcontextlost', handleContextLost);
+      canvas.removeEventListener('webglcontextrestored', handleContextRestored);
+      try {
+        scene3d?.dispose();
+      } catch {
+        /* dispose em contexto morto não pode derrubar a UI */
+      }
+      if (scene3dRef.current === scene3d) {
+        scene3dRef.current = null;
+      }
     };
   }, []);
 
@@ -1294,7 +1544,7 @@ export default function App() {
         }
 
         hudAccum += dt;
-        if (hudAccum >= 0.22) {
+        if (hudAccum >= (sim.speed === 0 ? 1 : 0.22)) {
           hudAccum = 0;
           setHud(sim.getHudSnapshot());
         }
@@ -1326,21 +1576,56 @@ export default function App() {
     };
   }, []);
 
-  // Keyboard controls & window blur cleanup
+  // Keyboard controls & window blur cleanup.
+  // Regra de ouro: o teclado é do jogador. Tab navega normalmente pelos
+  // painéis e nenhum atalho do jogo dispara quando o foco está num elemento
+  // interativo (botão/input/select/textarea/contentEditable) ou num modal —
+  // Espaço num botão focado ativa o botão, não pausa o jogo.
   useEffect(() => {
+    const isInteractiveTarget = (target: EventTarget | null): boolean => {
+      if (!(target instanceof HTMLElement)) return false;
+      if (target === document.body) return false;
+      if (target.isContentEditable) return true;
+      return Boolean(
+        target.closest(
+          'button, input, select, textarea, a[href], [role="button"], [role="dialog"], [contenteditable="true"]'
+        )
+      );
+    };
+
     const onKeyDown = (e: KeyboardEvent) => {
+      // Atalhos do navegador/sistema (Ctrl+R, Cmd+W...) nunca são do jogo.
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
       deactivateGamepadMode();
       const mode = screenRef.current;
+      const interactive = isInteractiveTarget(e.target);
+      const modalOpen = mode === 'PAUSED' || Boolean(graphicsError);
 
       if (mode === 'TITLE_MENU') {
-        if (e.code === 'Enter' || e.code === 'Space') {
+        // Com foco num botão/slot, Enter/Espaço são do elemento focado.
+        if (interactive) return;
+        if (e.code === 'ArrowDown' || e.code === 'ArrowUp') {
           e.preventDefault();
           const slots = listSaveSlots();
-          const occupied = slots.find((s) => s.exists);
-          if (occupied) {
-            handleContinueSlot(occupied.slot);
+          const numbers = slots.map((slot) => slot.slot);
+          const currIdx = Math.max(0, numbers.indexOf(titleSelectedSlotRef.current));
+          const nextIdx =
+            (currIdx + (e.code === 'ArrowDown' ? 1 : -1) + numbers.length) % numbers.length;
+          titleSelectedSlotRef.current = numbers[nextIdx];
+          setTitleSelectedSlot(numbers[nextIdx]);
+          sound.playClick();
+          return;
+        }
+        if (e.code === 'Enter' || e.code === 'Space') {
+          e.preventDefault();
+          // Respeita o slot selecionado (antes entrava no primeiro ocupado).
+          const slots = listSaveSlots();
+          const selected =
+            slots.find((slot) => slot.slot === titleSelectedSlotRef.current) ?? slots[0];
+          if (selected?.exists) {
+            handleContinueSlot(selected.slot);
           } else {
-            handleStartNewSlot(1, 'career');
+            handleStartNewSlot(selected?.slot ?? 1, 'career');
           }
         }
         return;
@@ -1374,9 +1659,13 @@ export default function App() {
         return;
       }
 
-      if (mode !== 'PLAYING') return;
+      if (mode !== 'PLAYING' || modalOpen || interactive) return;
 
       heldKeysRef.current.add(e.code);
+
+      // Tecla segurada não repete ações discretas (pausar, girar, trocar
+      // ferramenta); WASD/setas continuam valendo via heldKeys.
+      if (e.repeat) return;
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -1387,8 +1676,8 @@ export default function App() {
         return;
       }
 
-      if (e.code === 'Tab') {
-        e.preventDefault();
+      // Tab é navegação do navegador — categoria troca no B.
+      if (e.code === 'KeyB') {
         const order: ToolbarCategory[] = ['ride', 'service', 'scenery'];
         const nextIdx = (order.indexOf(categoryRef.current) + 1) % order.length;
         handleSelectCategory(order[nextIdx]);
@@ -1511,24 +1800,35 @@ export default function App() {
       pointerRef.current.mode = 'none';
     };
 
+    const onFocusIn = (e: FocusEvent) => {
+      if (isInteractiveTarget(e.target)) {
+        heldKeysRef.current.clear();
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
+    window.addEventListener('focusin', onFocusIn);
     return () => {
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
+      window.removeEventListener('focusin', onFocusIn);
     };
   }, [
     adjustZoom,
     cancelMoving,
     centerCamera,
+    deactivateGamepadMode,
+    graphicsError,
     handleClickLockedItem,
     handleContinueSlot,
     handleRotatePlacementOrSelection,
     handleSelectCategory,
     handleStartNewSlot,
     handleToggleDrawer,
+    handleToggleFollowVisitor,
     handleToggleRideCamera,
     photoMode,
     rightDrawer,
@@ -1568,7 +1868,7 @@ export default function App() {
     if (tool === 'path') {
       if (sim.placeWithTool('path', tile.x, tile.y, 0, pathStyleRef.current)) {
         pointerRef.current.lastPaintedKey = k;
-        syncHud();
+        scheduleSyncHud();
         return 'click';
       } else if (!isContinuousDrag) {
         sound.playError();
@@ -1580,7 +1880,7 @@ export default function App() {
     if (tool === 'demolish') {
       if (sim.demolishAt(tile.x, tile.y)) {
         pointerRef.current.lastPaintedKey = k;
-        syncHud();
+        scheduleSyncHud();
         return 'demolish';
       }
       return isContinuousDrag ? null : 'error';
@@ -1960,10 +2260,22 @@ export default function App() {
         ? `${hud.litterCount} lixos no chão! Contrate um Zelador em Equipe (E) ou coloque Lixeiras.`
         : `${hud.litterCount} lixos no chão! Clique no lixo para limpar ou coloque Lixeiras na aba Serviços.`;
     }
+    if (hud.claimableMissionCount > 0) {
+      return 'Missão concluída! Resgate a recompensa em Missões (O).';
+    }
     if (hud.rideCount === 0) {
       return hud.disconnectedCount > 0
         ? 'Conecte um caminho (1) até a construção para os visitantes entrarem.'
         : 'Construa um Carrossel (2) ao lado do caminho e clique nos terrenos escuros para expandir.';
+    }
+    if (hud.disconnectedCount > 0) {
+      return `${hud.disconnectedCount} construção sem caminho — visitantes não conseguem chegar. Pinte um caminho (1) até ela.`;
+    }
+    if (hud.staff.length === 0 && hud.parkLevel >= 2 && hud.rideCount >= 2) {
+      return 'Sem funcionários ainda: contrate em Equipe (E) para automatizar consertos, estoque e limpeza.';
+    }
+    if (hud.money < 150 && hud.gameMode === 'career') {
+      return 'Caixa baixo! Confira preços e custos em Finanças (F) antes de construir mais.';
     }
     return null;
   })();
@@ -1971,7 +2283,7 @@ export default function App() {
   const hasInspectorOpen = Boolean(
     hud.selectedBuilding || hud.selectedVisitor || hud.selectedStaff || hud.selectedPlot
   );
-  const gamepadLabels = getGamepadLabels(gamepadFamily);
+  const gamepadLabels = useMemo(() => getGamepadLabels(gamepadFamily), [gamepadFamily]);
   const hasAnyPanelOpen = hasInspectorOpen || rightDrawer !== 'none';
 
   const gamepadHintText = (() => {
@@ -2012,6 +2324,11 @@ export default function App() {
     <div
       data-gamepad-mode={gamepadActive ? 'true' : 'false'}
       className="relative w-full h-full overflow-hidden bg-[#CBE7F5]"
+      onClickCapture={(e) => {
+        if (e.detail > 0 && e.target instanceof HTMLElement) {
+          e.target.closest<HTMLElement>('button, [role="button"]')?.blur();
+        }
+      }}
     >
       <canvas
         ref={canvas3dRef}
@@ -2026,7 +2343,101 @@ export default function App() {
         onContextMenu={(e) => e.preventDefault()}
         className="park-canvas block w-full h-full"
         style={{ cursor: gamepadActive ? 'none' : canvasCursor }}
+        tabIndex={0}
+        role="application"
+        aria-label="Área do parque 3D. WASD ou setas movem a câmera, Espaço pausa o tempo, B troca a categoria de construção, Tab navega pelos painéis."
       />
+
+      {/* Status discreto: velocidade/pausa, offline/online e atualização.
+          aria-live anuncia mudanças sem roubar o foco. */}
+      <div className="fixed top-[max(3.75rem,calc(env(safe-area-inset-top)+3.25rem))] sm:top-[max(3.875rem,calc(env(safe-area-inset-top)+3.25rem))] landscape-short:top-[max(2.75rem,calc(env(safe-area-inset-top)+2.4rem))] left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-1 pointer-events-none">
+        {screen === 'PLAYING' && hud.speed !== 1 && (
+          <div
+            role="status"
+            className={`rounded-full px-3 py-1 text-[11px] font-bold shadow-sm border ${
+              hud.speed === 0
+                ? 'bg-[#E54D3C] text-[#FFFDF7] border-[#A62D20]'
+                : 'bg-[#FFF3D1] text-[#92400E] border-[#EAB308]'
+            }`}
+          >
+            {hud.speed === 0
+              ? '⏸ Tempo pausado — Espaço para retomar'
+              : `▶▶ Velocidade ${hud.speed}x`}
+          </div>
+        )}
+        {!isOnline && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-full px-3 py-1 text-[11px] font-bold bg-[#374151] text-[#FFFDF7] shadow-sm"
+          >
+            Sem conexão — jogando offline, progresso salvo no aparelho
+          </div>
+        )}
+        {isOnline && showBackOnline && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="rounded-full px-3 py-1 text-[11px] font-bold bg-[#15803D] text-[#FFFDF7] shadow-sm"
+          >
+            Conexão restabelecida
+          </div>
+        )}
+        {updateAvailable && (
+          <div
+            role="status"
+            aria-live="polite"
+            className="park-panel rounded-full pl-3 pr-1 py-1 text-[11px] font-bold text-[#2B2A27] inline-flex items-center gap-2 pointer-events-auto"
+          >
+            <span>Nova versão do jogo disponível</span>
+            <button
+              type="button"
+              onClick={handleApplyUpdate}
+              className="park-btn h-6 px-2.5 rounded-full bg-[#E54D3C] hover:bg-[#D13F2F] text-[#FFFDF7] text-[11px] font-bold cursor-pointer"
+            >
+              Atualizar
+            </button>
+            <button
+              type="button"
+              onClick={() => setUpdateAvailable(false)}
+              aria-label="Ignorar atualização por agora"
+              className="park-btn h-6 w-6 rounded-full hover:bg-[#EFE9DA] text-[#6E695E] inline-flex items-center justify-center cursor-pointer"
+            >
+              <X className="w-3 h-3" />
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Fallback de WebGL: explicação + recarregar, sem tela branca */}
+      {graphicsError && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-[#CBE7F5]/95 p-4">
+          <div
+            role="alert"
+            className="park-panel rounded-2xl w-full max-w-md p-6 flex flex-col items-center text-center gap-3"
+          >
+            <div className="text-4xl" aria-hidden="true">
+              🎢
+            </div>
+            <h1 className="font-display font-bold text-xl text-[#2B2A27]">
+              O parque 3D não conseguiu abrir
+            </h1>
+            <p className="text-sm text-[#5C574D] leading-relaxed">
+              {graphicsError} Seu progresso salvo continua guardado. Recarregue a página para
+              tentar de novo; se repetir, atualize o navegador, ative a aceleração de hardware
+              nas configurações ou tente outro aparelho.
+            </p>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              autoFocus
+              className="park-btn h-11 px-5 rounded-xl bg-[#E54D3C] hover:bg-[#D13F2F] text-[#FFFDF7] font-display font-semibold text-sm shadow-[0_3px_0_#A62D20] cursor-pointer"
+            >
+              Recarregar a página
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Console-style Center Reticle (visible only while actively using a Gamepad) */}
       {gamepadActive && screen === 'PLAYING' && (
@@ -2075,8 +2486,8 @@ export default function App() {
           cloudUser={cloudUser}
           cloudSyncing={cloudSyncing}
           cloudError={cloudError}
-          onSignInGoogle={() => void handleSignInGoogle()}
-          onSignOutCloud={() => void handleSignOutCloud()}
+          onSignInGoogle={handleSignInGoogleClick}
+          onSignOutCloud={handleSignOutCloudClick}
           onContinueSlot={handleContinueSlot}
           onNewSlot={handleStartNewSlot}
           onDeleteSlot={handleDeleteSlot}
@@ -2114,17 +2525,14 @@ export default function App() {
             cloudUser={cloudUser}
             onSetSpeed={handleSetSpeed}
             onOpenEntrance={handleOpenEntrance}
-            onToggleFinance={() => handleToggleDrawer('finance')}
-            onToggleMissions={() => handleToggleDrawer('missions')}
-            onToggleLevels={() => handleToggleDrawer('levels')}
-            onToggleStaff={() => handleToggleDrawer('staff')}
-            onToggleReviews={() => handleToggleDrawer('reviews')}
+            onToggleFinance={handleToggleFinance}
+            onToggleMissions={handleToggleMissions}
+            onToggleLevels={handleToggleLevels}
+            onToggleStaff={handleToggleStaff}
+            onToggleReviews={handleToggleReviews}
             onSave={handleManualSave}
             onToggleMute={handleToggleMute}
-            onOpenMenu={() => {
-              sound.playClick();
-              setScreenMode(screen === 'PAUSED' ? 'PLAYING' : 'PAUSED');
-            }}
+            onOpenMenu={handleOpenMenu}
           />
 
           {/* Compact Special Event Notice (top-left, collapsible) */}
@@ -2136,6 +2544,8 @@ export default function App() {
             >
               <button
                 type="button"
+                aria-expanded={eventExpanded}
+                aria-label={`Evento do dia: ${hud.activeEvent.title}. Toque para ${eventExpanded ? 'recolher' : 'ver'} detalhes`}
                 onClick={() => setEventExpanded((prev) => !prev)}
                 className="park-panel park-btn rounded-xl landscape-short:rounded-lg px-2.5 py-1.5 flex items-start gap-2 border-l-4 border-l-[#F59E0B] text-left cursor-pointer"
                 title="Toque para ver detalhes do evento"
@@ -2169,7 +2579,7 @@ export default function App() {
 
           {/* Non-blocking Level-Up Celebration Banner */}
           {hud.recentLevelUp && screen === 'PLAYING' && (
-            <div className="fixed top-[max(3.75rem,calc(env(safe-area-inset-top)+3.25rem))] sm:top-[max(3.875rem,calc(env(safe-area-inset-top)+3.25rem))] landscape-short:top-[max(2.75rem,calc(env(safe-area-inset-top)+2.4rem))] left-1/2 -translate-x-1/2 z-30 w-[92vw] max-w-[440px] landscape-short:max-w-[380px] pointer-events-auto">
+            <div role="status" aria-live="polite" className="fixed top-[max(3.75rem,calc(env(safe-area-inset-top)+3.25rem))] sm:top-[max(3.875rem,calc(env(safe-area-inset-top)+3.25rem))] landscape-short:top-[max(2.75rem,calc(env(safe-area-inset-top)+2.4rem))] left-1/2 -translate-x-1/2 z-30 w-[92vw] max-w-[440px] landscape-short:max-w-[380px] pointer-events-auto">
               <div className="park-panel rounded-2xl landscape-short:rounded-xl border-2 border-[#EAB308] bg-[#FFFBEB] px-4 py-3 landscape-short:px-3 landscape-short:py-2 flex items-start gap-3 landscape-short:gap-2">
                 <div className="w-9 h-9 rounded-xl bg-[#F59E0B] text-[#FFFDF7] inline-flex items-center justify-center shrink-0 mt-0.5">
                   <Award className="w-5 h-5" />
@@ -2226,10 +2636,7 @@ export default function App() {
             hud={hud}
             fairEntrancePrice={fairEntrancePrice}
             isSelectedPlotAdjacent={isSelectedPlotAdjacent}
-            onClose={() => {
-              if (simRef.current) simRef.current.selection = null;
-              syncHud();
-            }}
+            onClose={handleCloseInspector}
             onChangePrice={handleChangePrice}
             onRepairBuilding={handleRepairBuilding}
             onRestockBuilding={handleRestockBuilding}
@@ -2291,7 +2698,7 @@ export default function App() {
               onChangeEntrancePrice={handleChangeEntrancePrice}
               onChangeGroupPrice={handleChangeGroupPrice}
               onApplyFairPricesAll={handleApplyFairPricesAll}
-              onClose={() => setRightDrawer('none')}
+              onClose={handleCloseDrawer}
             />
           )}
 
@@ -2299,7 +2706,7 @@ export default function App() {
             <MissionsPanel
               hud={hud}
               onClaimMission={handleClaimMission}
-              onClose={() => setRightDrawer('none')}
+              onClose={handleCloseDrawer}
             />
           )}
 
@@ -2308,7 +2715,7 @@ export default function App() {
               hud={hud}
               onBuyResearch={handleBuyResearch}
               onActivatePrestige={handleActivatePrestige}
-              onClose={() => setRightDrawer('none')}
+              onClose={handleCloseDrawer}
             />
           )}
 
@@ -2316,14 +2723,14 @@ export default function App() {
             <ReviewsPanel
               reviews={hud.reviews}
               averageRating={hud.averageReviewRating}
-              onClose={() => setRightDrawer('none')}
+              onClose={handleCloseDrawer}
             />
           )}
 
           {rightDrawer === 'staff' && !hasInspectorOpen && (
             <StaffAndUpgradesPanel
               hud={hud}
-              onClose={() => setRightDrawer('none')}
+              onClose={handleCloseDrawer}
               onHireStaff={handleHireStaff}
               onFireStaff={handleFireStaff}
               onUpgradeService={handleUpgradeService}
@@ -2430,6 +2837,7 @@ export default function App() {
                       </span>
                       <button
                         type="button"
+                        aria-label="Pular dicas de primeiros passos"
                         onClick={() => setTutorialDismissed(true)}
                         className="text-[10px] font-semibold text-[#6E695E] hover:text-[#2B2A27] cursor-pointer"
                       >
@@ -2490,7 +2898,7 @@ export default function App() {
             </div>
           ) : (
             contextualBanner && (
-              <div className="fixed bottom-[120px] left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden sm:block landscape-short:hidden">
+              <div role="status" aria-live="polite" className="fixed bottom-[120px] left-1/2 -translate-x-1/2 z-10 pointer-events-none hidden sm:block landscape-short:hidden">
                 <div className="park-panel rounded-xl px-3.5 py-1.5 text-xs font-semibold text-[#4A4740] whitespace-nowrap">
                   {contextualBanner}
                 </div>
@@ -2528,15 +2936,12 @@ export default function App() {
           cloudEnabled={isSupabaseConfigured}
           cloudUser={cloudUser}
           cloudSyncing={cloudSyncing}
-          onSignInGoogle={() => void handleSignInGoogle()}
-          onSignOutCloud={() => void handleSignOutCloud()}
-          onResume={() => {
-            sound.playClick();
-            setScreenMode('PLAYING');
-          }}
+          onSignInGoogle={handleSignInGoogleClick}
+          onSignOutCloud={handleSignOutCloudClick}
+          onResume={handleResume}
           onSave={handleManualSave}
           onToggleMute={handleToggleMute}
-          onNewPark={(mode) => handleStartNewSlot(hud.activeSlot, mode)}
+          onNewPark={handleNewParkActiveSlot}
           onBackToTitle={handleBackToTitle}
         />
       )}
