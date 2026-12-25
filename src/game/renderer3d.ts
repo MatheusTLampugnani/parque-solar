@@ -94,6 +94,17 @@ const SHARED_CONE = new THREE.ConeGeometry(0.5, 1, 14);
 const SHARED_SPHERE = new THREE.SphereGeometry(0.5, 12, 10);
 const SHARED_TORUS = new THREE.TorusGeometry(0.5, 0.075, 10, 26);
 
+const SHARED_GEOMETRIES = new Set<THREE.BufferGeometry>([
+  SHARED_BOX,
+  SHARED_CYL,
+  SHARED_CONE,
+  SHARED_SPHERE,
+  SHARED_TORUS,
+]);
+
+/** Materiais de caches globais, reutilizados entre meshes: nunca descartar. */
+const SHARED_MATERIALS = new Set<THREE.Material>();
+
 const matCache = new Map<string, THREE.MeshStandardMaterial>();
 function makeMat(color: number, roughness = 0.62, metalness = 0.06): THREE.MeshStandardMaterial {
   const key = `${color}:${roughness}:${metalness}`;
@@ -101,6 +112,7 @@ function makeMat(color: number, roughness = 0.62, metalness = 0.06): THREE.MeshS
   if (!m) {
     m = new THREE.MeshStandardMaterial({ color, roughness, metalness });
     matCache.set(key, m);
+    SHARED_MATERIALS.add(m);
   }
   return m;
 }
@@ -121,6 +133,7 @@ function makeEmissiveMat(
       roughness: 0.35,
     });
     emissiveMatCache.set(key, m);
+    SHARED_MATERIALS.add(m);
   }
   return m;
 }
@@ -152,6 +165,7 @@ function getGrassPlotMaterial(): THREE.MeshStandardMaterial {
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(3, 3);
   grassPlotMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, metalness: 0.02 });
+  SHARED_MATERIALS.add(grassPlotMat);
   return grassPlotMat;
 }
 
@@ -196,6 +210,7 @@ function getPathMaterial(style: 'stone' | 'brick' | 'wood'): THREE.MeshStandardM
   tex.colorSpace = THREE.SRGBColorSpace;
   const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, metalness: 0.04 });
   pathMatCache.set(style, mat);
+  SHARED_MATERIALS.add(mat);
   return mat;
 }
 
@@ -326,6 +341,7 @@ function addSignPlane(
     tex.colorSpace = THREE.SRGBColorSpace;
     mat = new THREE.MeshBasicMaterial({ map: tex });
     signMatCache.set(key, mat);
+    SHARED_MATERIALS.add(mat);
   }
   const mesh = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
   mesh.position.set(x, y, z);
@@ -971,6 +987,8 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
   return root;
 }
 
+const MAX_BADGE_SPRITE_MATS = 64;
+
 export class ParkScene3D {
   public renderer: THREE.WebGLRenderer;
   public scene: THREE.Scene;
@@ -1020,7 +1038,7 @@ export class ParkScene3D {
 
   private lastPlotSig = '';
   private lastPathSig = '';
-  private lastTreeCount = -1;
+  private lastTreeSig = '';
   private wasNight = false;
 
   constructor(canvas: HTMLCanvasElement) {
@@ -1226,7 +1244,12 @@ export class ParkScene3D {
   ): THREE.SpriteMaterial {
     const cacheKey = `${key}:${text}:${bgColor}:${textColor}`;
     const cached = this.badgeSpriteMats.get(cacheKey);
-    if (cached) return cached;
+    if (cached) {
+      // LRU: marca como recém-usado.
+      this.badgeSpriteMats.delete(cacheKey);
+      this.badgeSpriteMats.set(cacheKey, cached);
+      return cached;
+    }
 
     const c = document.createElement('canvas');
     c.width = 256;
@@ -1269,6 +1292,15 @@ export class ParkScene3D {
       depthWrite: false,
     });
     this.badgeSpriteMats.set(cacheKey, mat);
+    // Cache limitado: textos livres (ex.: "Fila: N") não podem virar
+    // textura permanente na GPU. Descarta os menos usados com dispose.
+    while (this.badgeSpriteMats.size > MAX_BADGE_SPRITE_MATS) {
+      const oldestKey = this.badgeSpriteMats.keys().next().value as string;
+      const oldest = this.badgeSpriteMats.get(oldestKey)!;
+      this.badgeSpriteMats.delete(oldestKey);
+      oldest.map?.dispose();
+      oldest.dispose();
+    }
     return mat;
   }
 
@@ -1313,10 +1345,12 @@ export class ParkScene3D {
         const rotY = -((b.rotation ?? 0) * Math.PI) / 2;
         const cos = Math.cos(rotY);
         const sin = Math.sin(rotY);
-        const px = cx + pt.x * cos - pt.z * sin;
-        const pz = cz + pt.x * sin + pt.z * cos;
-        const nx = cx + nextPt.x * cos - nextPt.z * sin;
-        const nz = cz + nextPt.x * sin + nextPt.z * cos;
+        // Mesma transformação de content.rotation.y = rotY no Three.js:
+        // x' = x*cos + z*sin; z' = -x*sin + z*cos.
+        const px = cx + pt.x * cos + pt.z * sin;
+        const pz = cz - pt.x * sin + pt.z * cos;
+        const nx = cx + nextPt.x * cos + nextPt.z * sin;
+        const nz = cz - nextPt.x * sin + nextPt.z * cos;
         this.camera.position.set(px, pt.y + 0.35, pz);
         this.camera.lookAt(nx, nextPt.y + 0.25, nz);
         return;
@@ -1549,9 +1583,7 @@ export class ParkScene3D {
     if (sig === this.lastPlotSig) return;
     this.lastPlotSig = sig;
 
-    while (this.terrainGroup.children.length > 0) {
-      this.terrainGroup.remove(this.terrainGroup.children[0]);
-    }
+    this.clearGroup(this.terrainGroup);
 
     const unlockedMat = getGrassPlotMaterial();
     const lockedMat = makeMat(0x4f7841, 0.95);
@@ -1630,13 +1662,19 @@ export class ParkScene3D {
   }
 
   private syncPaths(sim: ParkSimulation): void {
-    const sig = `${sim.paths.size}:${sim.pathStyles.size}`;
+    // Assinatura por conteúdo, não só contagem: carregar outro save com o
+    // mesmo número de caminhos (ou repintar um estilo) precisa redesenhar.
+    let hash = sim.paths.size;
+    sim.paths.forEach((k) => {
+      const style = sim.pathStyles.get(k) ?? 'stone';
+      for (let i = 0; i < k.length; i++) hash = (hash * 31 + k.charCodeAt(i)) | 0;
+      hash = (hash * 31 + style.charCodeAt(0)) | 0;
+    });
+    const sig = `${sim.paths.size}:${hash}`;
     if (sig === this.lastPathSig) return;
     this.lastPathSig = sig;
 
-    while (this.pathGroup.children.length > 0) {
-      this.pathGroup.remove(this.pathGroup.children[0]);
-    }
+    this.clearGroup(this.pathGroup);
 
     const bridgeDeckMat = makeMat(0xc7925b, 0.78);
     const bridgePillarMat = makeMat(0x78350f, 0.85);
@@ -1692,12 +1730,15 @@ export class ParkScene3D {
   }
 
   private syncTrees(sim: ParkSimulation): void {
-    if (sim.trees.length === this.lastTreeCount) return;
-    this.lastTreeCount = sim.trees.length;
-
-    while (this.treesGroup.children.length > 0) {
-      this.treesGroup.remove(this.treesGroup.children[0]);
+    let hash = sim.trees.length;
+    for (const t of sim.trees) {
+      hash = (hash * 31 + Math.round(t.x * 10) * 7 + Math.round(t.y * 10) * 13 + t.variant) | 0;
     }
+    const sig = `${sim.trees.length}:${hash}`;
+    if (sig === this.lastTreeSig) return;
+    this.lastTreeSig = sig;
+
+    this.clearGroup(this.treesGroup);
 
     const trunkMat = makeMat(0x7c4d2b);
     const leafMatA = makeMat(0x2ea043);
@@ -1723,6 +1764,7 @@ export class ParkScene3D {
       if (!existing || existing.sig !== sig || rebuildAllNight) {
         if (existing) {
           this.buildingsGroup.remove(existing.group);
+          this.disposeObject3D(existing.group);
         }
         const grp = buildBuildingMesh3D(b, isNight);
         grp.position.set(b.x, 0, b.y);
@@ -1851,6 +1893,7 @@ export class ParkScene3D {
     this.buildingMeshes.forEach((entry, id) => {
       if (!activeIds.has(id)) {
         this.buildingsGroup.remove(entry.group);
+        this.disposeObject3D(entry.group);
         this.buildingMeshes.delete(id);
       }
     });
@@ -2010,6 +2053,7 @@ export class ParkScene3D {
     this.actorMeshes.forEach((grp, key) => {
       if (!activeIds.has(key)) {
         this.actorsGroup.remove(grp);
+        this.disposeObject3D(grp);
         this.actorMeshes.delete(key);
       }
     });
@@ -2030,15 +2074,14 @@ export class ParkScene3D {
     this.litterMeshes.forEach((m, key) => {
       if (!activeLitter.has(key)) {
         this.actorsGroup.remove(m);
+        this.disposeObject3D(m);
         this.litterMeshes.delete(key);
       }
     });
   }
 
   private syncGhost(sim: ParkSimulation, opts: Render3DOptions): void {
-    while (this.ghostGroup.children.length > 0) {
-      this.ghostGroup.remove(this.ghostGroup.children[0]);
-    }
+    this.clearGroup(this.ghostGroup);
     const { tool, hoverTile, movingBuildingId, placementRotation } = opts;
     if (!hoverTile || tool === 'select') return;
 
@@ -2238,6 +2281,7 @@ export class ParkScene3D {
     this.particleMeshes.forEach((m, idx) => {
       if (!active.has(idx)) {
         this.fxGroup.remove(m);
+        this.disposeObject3D(m);
         this.particleMeshes.delete(idx);
       }
     });
@@ -2249,7 +2293,8 @@ export class ParkScene3D {
       active.add(ft.id);
       let sp = this.floatingSprites.get(ft.id);
       if (!sp) {
-        const mat = this.getBadgeSpriteMaterial(`ft_${ft.color}`, ft.text, 'rgba(255, 253, 247, 0.92)');
+        // Texto livre ("+R$ 137") NÃO entra em cache: cada um tem textura
+        // própria, descartada quando o texto flutuante expira.
         // Re-render text in ft.color on a clean transparent label
         const c = document.createElement('canvas');
         c.width = 256;
@@ -2265,7 +2310,6 @@ export class ParkScene3D {
         g.fillText(ft.text, 128, 32);
         const tex = new THREE.CanvasTexture(c);
         tex.colorSpace = THREE.SRGBColorSpace;
-        void mat;
         sp = new THREE.Sprite(
           new THREE.SpriteMaterial({ map: tex, transparent: true, depthTest: false })
         );
@@ -2426,7 +2470,59 @@ export class ParkScene3D {
     return tile ? { type: 'ground', tile } : null;
   }
 
+  /**
+   * Libera GPU de uma subárvore removida: geometrias próprias e materiais
+   * não compartilhados (com suas texturas). Geometrias SHARED_* e materiais
+   * dos caches globais/de badge/need continuam vivos para os outros meshes.
+   */
+  private disposeObject3D(root: THREE.Object3D): void {
+    const protectedMats = new Set<THREE.Material>([
+      ...SHARED_MATERIALS,
+      ...this.badgeSpriteMats.values(),
+      ...this.needSpriteMats.values(),
+    ]);
+    root.traverse((obj) => {
+      const mesh = obj as THREE.Mesh;
+      if (mesh.geometry && !SHARED_GEOMETRIES.has(mesh.geometry)) {
+        mesh.geometry.dispose();
+      }
+      if ((obj as THREE.InstancedMesh).isInstancedMesh) {
+        (obj as THREE.InstancedMesh).dispose();
+      }
+      const material = (obj as THREE.Mesh).material as
+        | THREE.Material
+        | THREE.Material[]
+        | undefined;
+      if (!material) return;
+      for (const mat of Array.isArray(material) ? material : [material]) {
+        if (protectedMats.has(mat)) continue;
+        const map = (mat as THREE.MeshStandardMaterial).map;
+        if (map) map.dispose();
+        mat.dispose();
+      }
+    });
+  }
+
+  private clearGroup(group: THREE.Group): void {
+    while (group.children.length > 0) {
+      const child = group.children[0];
+      group.remove(child);
+      this.disposeObject3D(child);
+    }
+  }
+
   public dispose(): void {
+    this.disposeObject3D(this.scene);
+    for (const mat of this.badgeSpriteMats.values()) {
+      mat.map?.dispose();
+      mat.dispose();
+    }
+    this.badgeSpriteMats.clear();
+    for (const mat of this.needSpriteMats.values()) {
+      mat.map?.dispose();
+      mat.dispose();
+    }
+    this.needSpriteMats.clear();
     this.renderer.dispose();
   }
 }
