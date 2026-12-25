@@ -36,6 +36,24 @@ export interface Render3DOptions {
   pathStyle: PathStyle;
   timeSec: number;
   rideCameraBuildingId?: string | null;
+  /**
+   * Delta real do frame (segundos), opcional. Se o App não passar, o
+   * renderer mede com performance.now() entre renders.
+   */
+  dtSec?: number;
+}
+
+export type QualityLevel = 'high' | 'medium' | 'low';
+
+/** Erro tratável quando o WebGL não está disponível (UI amigável é do App). */
+export class WebGLUnavailableError extends Error {
+  constructor(cause?: unknown) {
+    super('WebGL indisponível neste navegador/dispositivo.');
+    this.name = 'WebGLUnavailableError';
+    if (cause !== undefined) {
+      (this as { cause?: unknown }).cause = cause;
+    }
+  }
 }
 
 export type Pick3DResult =
@@ -104,6 +122,87 @@ const SHARED_GEOMETRIES = new Set<THREE.BufferGeometry>([
 
 /** Materiais de caches globais, reutilizados entre meshes: nunca descartar. */
 const SHARED_MATERIALS = new Set<THREE.Material>();
+
+/** Hash determinístico 0..1 por posição: variação estável entre rebuilds. */
+function hash01(a: number, b: number, salt = 0): number {
+  let h =
+    Math.imul(a | 0, 374761393) ^
+    Math.imul(b | 0, 668265263) ^
+    Math.imul(salt | 0, 974634211);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+
+/** Hash determinístico 0..1 por id (estável mesmo se o prédio for movido). */
+function idHash01(id: string, salt = 0): number {
+  let h = (2166136261 ^ Math.imul(salt | 0, 16777619)) | 0;
+  for (let i = 0; i < id.length; i++) {
+    h = Math.imul(h ^ id.charCodeAt(i), 16777619);
+  }
+  return (h >>> 0) / 4294967295;
+}
+
+/**
+ * Clareia/escurece uma cor em passos quantizados (-2..2). Quantizar mantém
+ * o cache de materiais limitado (poucas variantes por cor base).
+ */
+function shadeColor(base: number, step: number): number {
+  if (step === 0) return base;
+  const f = 1 + step * 0.055;
+  const r = Math.min(255, Math.round(((base >> 16) & 255) * f));
+  const g = Math.min(255, Math.round(((base >> 8) & 255) * f));
+  const b = Math.min(255, Math.round((base & 255) * f));
+  return (r << 16) | (g << 8) | b;
+}
+
+const glassMatCache = new Map<number, THREE.MeshStandardMaterial>();
+function getGlassMaterial(color: number): THREE.MeshStandardMaterial {
+  let m = glassMatCache.get(color);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({
+      color,
+      transparent: true,
+      opacity: 0.55,
+      roughness: 0.12,
+      metalness: 0.1,
+      depthWrite: false,
+    });
+    glassMatCache.set(color, m);
+    SHARED_MATERIALS.add(m);
+  }
+  return m;
+}
+
+let waterSurfaceMat: THREE.MeshStandardMaterial | null = null;
+function getWaterSurfaceMaterial(): THREE.MeshStandardMaterial {
+  if (!waterSurfaceMat) {
+    waterSurfaceMat = new THREE.MeshStandardMaterial({
+      color: 0x38bdf8,
+      transparent: true,
+      opacity: 0.82,
+      roughness: 0.08,
+      metalness: 0,
+      emissive: 0x075985,
+      emissiveIntensity: 0.25,
+    });
+    SHARED_MATERIALS.add(waterSurfaceMat);
+  }
+  return waterSurfaceMat;
+}
+
+function smoothstep01(t: number): number {
+  const c = Math.max(0, Math.min(1, t));
+  return c * c * (3 - 2 * c);
+}
+
+function isVisibleChain(obj: THREE.Object3D): boolean {
+  let cur: THREE.Object3D | null = obj;
+  while (cur) {
+    if (!cur.visible) return false;
+    cur = cur.parent;
+  }
+  return true;
+}
 
 const matCache = new Map<string, THREE.MeshStandardMaterial>();
 function makeMat(color: number, roughness = 0.62, metalness = 0.06): THREE.MeshStandardMaterial {
@@ -234,7 +333,16 @@ function getWaterLakeMaterial(): THREE.MeshStandardMaterial {
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
   tex.repeat.set(4, 4);
-  waterLakeMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.16, metalness: 0.18 });
+  waterLakeMat = new THREE.MeshStandardMaterial({
+    map: tex,
+    transparent: true,
+    opacity: 0.92,
+    roughness: 0.1,
+    metalness: 0,
+    emissive: 0x075985,
+    emissiveIntensity: 0.18,
+  });
+  SHARED_MATERIALS.add(waterLakeMat);
   return waterLakeMat;
 }
 
@@ -261,6 +369,7 @@ function getGlowSpriteMaterial(hexColor: string): THREE.SpriteMaterial {
     depthWrite: false,
   });
   glowSpriteCache.set(hexColor, mat);
+  SHARED_MATERIALS.add(mat);
   return mat;
 }
 
@@ -279,8 +388,14 @@ function addPart(
   const m = new THREE.Mesh(geo, mat);
   m.position.set(x, y, z);
   m.scale.set(sx, sy, sz);
-  m.castShadow = castShadow;
-  m.receiveShadow = true;
+  // Partes pequenas (membros, flores, postes finos) não projetam sombra:
+  // o custo no shadow map não compensa o borrão de poucos texels.
+  const footprint = sx * sz;
+  const tiny = sx * sy * sz < 0.01 || (footprint < 0.012 && sy < 1.2);
+  m.castShadow = castShadow && !tiny;
+  // Só superfícies com área relevante recebem sombra (e nada gigante do
+  // cenário de fundo, fora da câmera de sombra).
+  m.receiveShadow = footprint >= 0.04 && footprint <= 120;
   parent.add(m);
   return m;
 }
@@ -547,7 +662,7 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
     case 'panoramic_tower': {
       const spireMat = makeMat(0x0d9488, 0.35, 0.35);
       const topMat = makeMat(0xfacc15, 0.3, 0.4);
-      const glassMat = makeMat(0x38bdf8, 0.2, 0.5);
+      const glassMat = getGlassMaterial(0x38bdf8);
       const ringMat = makeMat(0x14b8a6);
       addPart(content, SHARED_CYL, spireMat, 0, 1.75, 0, 0.34, 3.4, 0.34);
       addPart(content, SHARED_CONE, topMat, 0, 3.65, 0, 0.52, 0.48, 0.52);
@@ -694,7 +809,7 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
 
     case 'cinema_4d': {
       addPart(content, SHARED_BOX, makeMat(0x0f172a), 0, 0.42, 0, w * 0.86, 0.65, h * 0.86);
-      addPart(content, SHARED_SPHERE, makeMat(0x0284c7), 0, 0.78, 0, w * 0.72, 0.68, h * 0.72);
+      addPart(content, SHARED_SPHERE, getGlassMaterial(0x0284c7), 0, 0.78, 0, w * 0.72, 0.68, h * 0.72);
       addPart(
         content,
         SHARED_TORUS,
@@ -713,7 +828,7 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
 
     case 'water_splash': {
       addPart(content, SHARED_BOX, makeMat(0x0284c7), 0, 0.16, 0, w * 0.9, 0.16, h * 0.9);
-      addPart(content, SHARED_BOX, makeMat(0x38bdf8, 0.2, 0.1), 0, 0.25, 0, w * 0.82, 0.06, h * 0.82);
+      addPart(content, SHARED_BOX, getWaterSurfaceMaterial(), 0, 0.25, 0, w * 0.82, 0.06, h * 0.82);
       addPart(content, SHARED_BOX, makeMat(0x475569), -0.58, 0.76, -0.48, 0.68, 1.35, 0.68);
       const chute = addPart(content, SHARED_BOX, makeMat(0x7dd3fc), 0.15, 0.7, 0.15, 0.48, 0.14, 1.72);
       chute.rotation.x = 0.56;
@@ -842,20 +957,26 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
       addPart(content, SHARED_BOX, makeMat(0x22c55e), 0, 0.22, 0, 0.66, 0.1, 0.66);
       const fc = [0xec4899, 0xf59e0b, 0xa855f7, 0x38bdf8, 0xfef08a];
       const fPos = [[-0.18, -0.15], [0.18, 0.15], [-0.16, 0.16], [0.16, -0.16], [0, 0]];
+      // Cor/escala variam por id: canteiros vizinhos não ficam idênticos,
+      // mas o mesmo canteiro nunca "pisca" entre rebuilds.
+      const colorOff = Math.floor(idHash01(b.id, 7) * fc.length);
       fPos.forEach(([fx, fz], i) => {
-        addPart(content, SHARED_SPHERE, makeMat(fc[i]), fx, 0.32, fz, 0.16, 0.16, 0.16);
+        const fs = 0.13 + idHash01(b.id, 20 + i) * 0.06;
+        addPart(content, SHARED_SPHERE, makeMat(fc[(i + colorOff) % fc.length]), fx, 0.32, fz, fs, fs, fs);
       });
       break;
     }
 
     case 'park_tree':
     case 'cherry_tree': {
-      const leafMat = makeMat(kind === 'cherry_tree' ? 0xf472b6 : 0x22c55e);
-      const leafMat2 = makeMat(kind === 'cherry_tree' ? 0xf9a8d4 : 0x16a34a);
-      addPart(content, SHARED_CYL, makeMat(0x7c4d2b), 0, 0.32, 0, 0.16, 0.64, 0.16);
-      addPart(content, SHARED_SPHERE, leafMat, 0, 0.8, 0, 0.64, 0.56, 0.64);
-      addPart(content, SHARED_SPHERE, leafMat2, 0.16, 0.94, -0.12, 0.44, 0.4, 0.44);
-      addPart(content, SHARED_SPHERE, leafMat2, -0.14, 0.88, 0.14, 0.38, 0.36, 0.38);
+      const leafStep = Math.floor(idHash01(b.id, 3) * 5) - 2;
+      const leafMat = makeMat(shadeColor(kind === 'cherry_tree' ? 0xf472b6 : 0x22c55e, leafStep));
+      const leafMat2 = makeMat(shadeColor(kind === 'cherry_tree' ? 0xf9a8d4 : 0x16a34a, leafStep));
+      const canopy = 0.92 + idHash01(b.id, 4) * 0.16;
+      addPart(content, SHARED_CYL, makeMat(0x7c4d2b), 0, 0.32, 0, 0.16, 0.64, 0.16, false);
+      addPart(content, SHARED_SPHERE, leafMat, 0, 0.8, 0, 0.64 * canopy, 0.56 * canopy, 0.64 * canopy);
+      addPart(content, SHARED_SPHERE, leafMat2, 0.16, 0.94, -0.12, 0.44 * canopy, 0.4 * canopy, 0.44 * canopy);
+      addPart(content, SHARED_SPHERE, leafMat2, -0.14, 0.88, 0.14, 0.38 * canopy, 0.36 * canopy, 0.38 * canopy);
       break;
     }
 
@@ -913,7 +1034,7 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
         SHARED_CYL,
         kind === 'light_fountain' && isNight
           ? makeEmissiveMat(0x38bdf8, 0x38bdf8, 0.9)
-          : makeMat(0x38bdf8),
+          : getWaterSurfaceMaterial(),
         0,
         0.23,
         0,
@@ -969,7 +1090,7 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
       addPart(
         content,
         SHARED_BOX,
-        makeMat(cMap[kind] ?? 0x22a06b),
+        makeMat(shadeColor(cMap[kind] ?? 0x22a06b, Math.floor(idHash01(b.id, 5) * 5) - 2)),
         0,
         0.38,
         0,
@@ -988,6 +1109,60 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
 }
 
 const MAX_BADGE_SPRITE_MATS = 64;
+const MAX_FX_PARTICLES = 160;
+const MAX_FIREWORK_PARTICLES = 144;
+const MAX_NIGHT_LIGHTS = 8;
+
+/** Referências guardadas na construção: nada de getObjectByName por frame. */
+interface BuildingEntry {
+  group: THREE.Group;
+  kind: BuildingKind;
+  width: number;
+  height: number;
+  rotation: BuildingRotation;
+  spin: THREE.Object3D | null;
+  wheel: THREE.Object3D | null;
+  cabs: THREE.Object3D[];
+  swing: THREE.Object3D | null;
+  gondola: THREE.Object3D | null;
+  cars: THREE.Object3D[];
+  coasterCurve: THREE.CatmullRomCurve3 | null;
+  statusBadge: THREE.Sprite | null;
+  statusBadgeSig: string;
+  queueBadge: THREE.Sprite | null;
+  queueBadgeCount: number;
+}
+
+interface ActorEntry {
+  group: THREE.Group;
+  legL: THREE.Object3D;
+  legR: THREE.Object3D;
+  armL: THREE.Object3D;
+  armR: THREE.Object3D;
+  balloon: THREE.Object3D | null;
+  umbrella: THREE.Object3D | null;
+  needBubble: THREE.Sprite | null;
+  snack: THREE.Object3D | null;
+  /** Posição exibida (com damping) e rumo suavizado. */
+  dispX: number;
+  dispY: number;
+  dispZ: number;
+  heading: number;
+  /** Cache do tile atual para não montar chave de pathStyle por frame. */
+  tileX: number;
+  tileY: number;
+  bridgeY: number;
+}
+
+interface FireworkParticle {
+  mesh: THREE.Mesh;
+  vx: number;
+  vy: number;
+  vz: number;
+  age: number;
+  life: number;
+  active: boolean;
+}
 
 export class ParkScene3D {
   public renderer: THREE.WebGLRenderer;
@@ -1014,10 +1189,12 @@ export class ParkScene3D {
   private selectionRing: THREE.Mesh;
   private coverageRing: THREE.Mesh;
 
-  private buildingMeshes = new Map<string, { group: THREE.Group; sig: string }>();
-  private actorMeshes = new Map<string, THREE.Group>();
+  private buildingMeshes = new Map<string, BuildingEntry>();
+  private staffMeshes = new Map<string, ActorEntry>();
+  private visitorMeshes = new Map<string, ActorEntry>();
   private litterMeshes = new Map<string, THREE.Mesh>();
-  private particleMeshes = new Map<number, THREE.Mesh>();
+  /** Pool de partículas da simulação (construção/demolição/dinheiro). */
+  private particlePool: THREE.Mesh[] = [];
   private floatingSprites = new Map<number, THREE.Sprite>();
   private needSpriteMats = new Map<string, THREE.SpriteMaterial>();
   private badgeSpriteMats = new Map<string, THREE.SpriteMaterial>();
@@ -1026,43 +1203,119 @@ export class ParkScene3D {
   private snowPoints: THREE.Points | null = null;
   private starPoints: THREE.Points | null = null;
   private cloudsGroup = new THREE.Group();
-  private fireworkBursts: Array<{
-    mesh: THREE.Mesh;
-    vx: number;
-    vy: number;
-    vz: number;
-    age: number;
-    life: number;
-  }> = [];
+  private fireworkPool: FireworkParticle[] = [];
   private readonly tmpMatrix = new THREE.Matrix4();
+  private readonly tmpVec3 = new THREE.Vector3();
+  // Sets reutilizados por frame (sem alocação nos caminhos quentes).
+  private readonly activeBuildingIds = new Set<string>();
+  private readonly activeActorKeys = new Set<string>();
+  private readonly activeLitterKeys = new Set<string>();
+  private readonly activeFloatingIds = new Set<number>();
+  // Seleção das luzes noturnas mais perto da câmera, sem alocação.
+  private readonly nightLightSrc: Array<BuildingInstance | null> = new Array(
+    MAX_NIGHT_LIGHTS
+  ).fill(null);
+  private readonly nightLightDist = new Float64Array(MAX_NIGHT_LIGHTS);
+  // Ghost de construção persistente (materiais criados uma vez).
+  private ghostBox: THREE.Mesh;
+  private ghostArrow: THREE.Mesh;
 
-  private lastPlotSig = '';
-  private lastPathSig = '';
-  private lastTreeSig = '';
+  private lastPlotHash = Number.NaN;
+  private lastPlotSelectedId = '';
+  private lastPathHash = Number.NaN;
+  private lastPathSize = -1;
+  private lastTreeHash = Number.NaN;
+  private lastTreeSize = -1;
   private wasNight = false;
+  private nightFactor = 0;
+
+  // Qualidade adaptativa (FPS médio -> pixelRatio/sombras, com histerese).
+  private qualityLevel: QualityLevel = 'high';
+  private readonly isSmallScreen: boolean;
+  private frameDt = 1 / 60;
+  private lastRenderNow = 0;
+  private fpsEma = 60;
+  private qualityElapsed = 0;
+  private qualityEvalTimer = 0;
+  private qualityCooldown = 0;
+  private qualityGoodTimer = 0;
+  /** Callback opcional para a UI mostrar o nível detectado. */
+  public onQualityChange: ((level: QualityLevel) => void) | null = null;
+
+  // Frustum de sombra proporcional ao zoom, seguindo o alvo (quantizado).
+  private shadowExtent = 0;
+  private shadowTargetX = Number.NaN;
+  private shadowTargetZ = Number.NaN;
+
+  // Contexto WebGL perdido/restaurado.
+  private canvasEl: HTMLCanvasElement;
+  private contextLost = false;
+  public onContextLost: (() => void) | null = null;
+  public onContextRestored: (() => void) | null = null;
+  private readonly handleContextLost = (e: Event): void => {
+    // preventDefault permite ao navegador restaurar o contexto depois.
+    e.preventDefault();
+    this.contextLost = true;
+    this.onContextLost?.();
+  };
+  private readonly handleContextRestored = (): void => {
+    this.contextLost = false;
+    this.lastRenderNow = 0;
+    // Força reaplicar tamanho/pixelRatio no próximo resize.
+    this.lastW = 0;
+    this.lastH = 0;
+    this.onContextRestored?.();
+  };
+
+  // Cores pré-alocadas da atmosfera (zero alocação por frame).
+  private readonly colDaySky = new THREE.Color();
+  private readonly colSunsetSky = new THREE.Color(0xe89c78);
+  private readonly colNightSky = new THREE.Color(0x1b2544);
+  private readonly colSky = new THREE.Color();
+  private readonly colSunDay = new THREE.Color(0xfff5e0);
+  private readonly colSunSunset = new THREE.Color(0xffb37a);
+  private readonly colSunNight = new THREE.Color(0x93b8ff);
+  private readonly colHemiDay = new THREE.Color(0xfffaf0);
+  private readonly colHemiNight = new THREE.Color(0x8fb4e8);
+  private readonly colGroundDay = new THREE.Color(0x5c7c48);
+  private readonly colGroundNight = new THREE.Color(0x24351f);
 
   constructor(canvas: HTMLCanvasElement) {
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    this.canvasEl = canvas;
+    this.isSmallScreen = typeof window !== 'undefined' && window.innerWidth < 900;
+    if (this.isSmallScreen) this.qualityLevel = 'medium';
+    try {
+      this.renderer = new THREE.WebGLRenderer({
+        canvas,
+        antialias: true,
+        powerPreference: 'high-performance',
+      });
+    } catch (err) {
+      // Erro tratável: o App pode mostrar uma mensagem amigável em vez de
+      // tela branca. Nada de GPU foi alocado até aqui.
+      throw new WebGLUnavailableError(err);
+    }
+    canvas.addEventListener('webglcontextlost', this.handleContextLost);
+    canvas.addEventListener('webglcontextrestored', this.handleContextRestored);
+    this.renderer.setPixelRatio(this.qualityPixelRatio());
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 1.12;
 
     this.scene = new THREE.Scene();
-    this.scene.background = new THREE.Color(0x9bd6f2);
-    this.scene.fog = new THREE.Fog(0x9bd6f2, 36, 76);
+    this.scene.background = new THREE.Color(0x8fd3f4);
+    this.scene.fog = new THREE.Fog(0x8fd3f4, 38, 82);
 
     this.camera = new THREE.PerspectiveCamera(44, 1, 0.3, 150);
 
     this.hemiLight = new THREE.HemisphereLight(0xfffaf0, 0x5c7c48, 0.95);
     this.scene.add(this.hemiLight);
 
-    const isMobile = typeof window !== 'undefined' && window.innerWidth < 900;
-    const shadowRes = isMobile ? 1024 : 2048;
     this.sunLight = new THREE.DirectionalLight(0xfff5e0, 1.5);
-    this.sunLight.position.set(22, 32, 18);
+    this.sunLight.position.set(31, 32, 27);
     this.sunLight.castShadow = true;
+    const shadowRes = this.qualityShadowRes();
     this.sunLight.shadow.mapSize.set(shadowRes, shadowRes);
     this.sunLight.shadow.camera.near = 4;
     this.sunLight.shadow.camera.far = 90;
@@ -1071,7 +1324,10 @@ export class ParkScene3D {
     this.sunLight.shadow.camera.top = 26;
     this.sunLight.shadow.camera.bottom = -26;
     this.sunLight.shadow.bias = -0.0006;
+    this.sunLight.shadow.normalBias = 0.02;
+    this.sunLight.target.position.set(9, 0, 9);
     this.scene.add(this.sunLight);
+    this.scene.add(this.sunLight.target);
 
     this.scene.add(this.backdropGroup);
     this.scene.add(this.terrainGroup);
@@ -1110,6 +1366,127 @@ export class ParkScene3D {
     this.coverageRing.position.y = 0.06;
     this.coverageRing.visible = false;
     this.scene.add(this.coverageRing);
+
+    // Ghost persistente: um box + uma seta reutilizados, sem criar
+    // materiais/geometrias por frame (dispose acontece no dispose()).
+    this.ghostBox = new THREE.Mesh(
+      SHARED_BOX,
+      new THREE.MeshBasicMaterial({
+        color: 0x22c55e,
+        transparent: true,
+        opacity: 0.42,
+        depthWrite: false,
+      })
+    );
+    this.ghostBox.renderOrder = 5;
+    this.ghostBox.visible = false;
+    this.ghostGroup.add(this.ghostBox);
+    this.ghostArrow = new THREE.Mesh(
+      SHARED_CONE,
+      new THREE.MeshBasicMaterial({ color: 0xfacc15, depthWrite: false })
+    );
+    this.ghostArrow.renderOrder = 5;
+    this.ghostArrow.visible = false;
+    this.ghostGroup.add(this.ghostArrow);
+  }
+
+  public getQualityLevel(): QualityLevel {
+    return this.qualityLevel;
+  }
+
+  public getAverageFps(): number {
+    return this.fpsEma;
+  }
+
+  private qualityPixelRatio(): number {
+    const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const cap = this.qualityLevel === 'high' ? 2 : this.qualityLevel === 'medium' ? 1.5 : 1;
+    return Math.min(dpr, cap);
+  }
+
+  private qualityShadowRes(): number {
+    if (this.qualityLevel === 'low') return 512;
+    if (this.qualityLevel === 'medium') return 1024;
+    return this.isSmallScreen ? 1024 : 2048;
+  }
+
+  private applyQuality(level: QualityLevel): void {
+    if (level === this.qualityLevel) return;
+    this.qualityLevel = level;
+    const pr = this.qualityPixelRatio();
+    this.lastDpr = pr;
+    this.renderer.setPixelRatio(pr);
+    if (this.lastW > 0 && this.lastH > 0) {
+      this.renderer.setSize(this.lastW, this.lastH, false);
+    }
+    const res = this.qualityShadowRes();
+    if (this.sunLight.shadow.mapSize.x !== res) {
+      this.sunLight.shadow.mapSize.set(res, res);
+      if (this.sunLight.shadow.map) {
+        this.sunLight.shadow.map.dispose();
+        this.sunLight.shadow.map = null;
+      }
+    }
+    this.onQualityChange?.(level);
+  }
+
+  /**
+   * Monitora o FPS médio (EMA) e ajusta pixelRatio/sombras com histerese:
+   * desce rápido se <45fps, só sobe após >57fps sustentado por 6s, com
+   * cooldown de 5s entre mudanças para não oscilar.
+   */
+  private updateAdaptiveQuality(dtRaw: number): void {
+    if (!(dtRaw > 0.001) || dtRaw > 0.25) return; // pausa/aba oculta
+    const fps = 1 / dtRaw;
+    const alpha = 1 - Math.exp(-dtRaw / 1.5);
+    this.fpsEma += (fps - this.fpsEma) * alpha;
+    this.qualityElapsed += dtRaw;
+    this.qualityEvalTimer += dtRaw;
+    if (this.qualityCooldown > 0) this.qualityCooldown -= dtRaw;
+    if (this.fpsEma > 57) this.qualityGoodTimer += dtRaw;
+    else this.qualityGoodTimer = 0;
+    // Aquecimento: compilação de shaders nos primeiros frames não conta.
+    if (this.qualityElapsed < 2.5 || this.qualityEvalTimer < 2) return;
+    this.qualityEvalTimer = 0;
+    if (this.qualityCooldown > 0) return;
+    if (this.fpsEma < 45 && this.qualityLevel !== 'low') {
+      this.applyQuality(this.qualityLevel === 'high' ? 'medium' : 'low');
+      this.qualityCooldown = 5;
+      this.qualityGoodTimer = 0;
+    } else if (
+      this.qualityGoodTimer >= 6 &&
+      this.qualityLevel !== 'high'
+    ) {
+      this.applyQuality(this.qualityLevel === 'low' ? 'medium' : 'high');
+      this.qualityCooldown = 5;
+      this.qualityGoodTimer = 0;
+    }
+  }
+
+  /** Sombra proporcional: frustum segue o alvo e aperta conforme o zoom. */
+  private updateShadowFrustum(cam: Camera3DState, focus?: BuildingInstance): void {
+    const extent = focus
+      ? 18
+      : Math.round(Math.max(18, Math.min(34, 15 + cam.distance * 0.45)));
+    // Alvo quantizado em grade de 2: evita "nadar" da sombra ao arrastar.
+    const focusX = focus ? focus.x + focus.width * 0.5 : cam.targetX;
+    const focusZ = focus ? focus.y + focus.height * 0.5 : cam.targetZ;
+    const tx = Math.round(focusX / 2) * 2;
+    const tz = Math.round(focusZ / 2) * 2;
+    if (extent === this.shadowExtent && tx === this.shadowTargetX && tz === this.shadowTargetZ) {
+      return;
+    }
+    this.shadowExtent = extent;
+    this.shadowTargetX = tx;
+    this.shadowTargetZ = tz;
+    this.sunLight.target.position.set(tx, 0, tz);
+    this.sunLight.position.set(tx + 22, 32, tz + 18);
+    const sc = this.sunLight.shadow.camera;
+    sc.left = -extent;
+    sc.right = extent;
+    sc.top = extent;
+    sc.bottom = -extent;
+    sc.updateProjectionMatrix();
   }
 
   private initEnvironmentBackdrop(): void {
@@ -1122,7 +1499,7 @@ export class ParkScene3D {
 
     // Scenic lake along the eastern/southern valley edge
     addPart(this.backdropGroup, SHARED_BOX, waterMat, 33, -0.52, 12, 18, 0.08, 34, false);
-    addPart(this.backdropGroup, SHARED_BOX, waterMat, 12, -0.52, 34, 30, 0.08, 16, false);
+    addPart(this.backdropGroup, SHARED_BOX, waterMat, 12, -0.535, 34, 30, 0.08, 16, false);
 
     const hills: Array<[number, number, number, number]> = [
       [-18, -14, 16, 4.2],
@@ -1151,9 +1528,11 @@ export class ParkScene3D {
   }
 
   private initNightLights(): void {
-    for (let i = 0; i < 8; i++) {
+    for (let i = 0; i < MAX_NIGHT_LIGHTS; i++) {
       const light = new THREE.PointLight(0xfde047, 0, 8.5, 1.8);
       light.position.set(0, 1.35, 0);
+      // De dia ficam fora da cena de luzes: custo zero por fragmento.
+      light.visible = false;
       this.fxGroup.add(light);
       this.nightLights.push(light);
     }
@@ -1214,24 +1593,34 @@ export class ParkScene3D {
       const bz = cz + (Math.random() - 0.5) * 8;
       const color = palette[b % palette.length];
       for (let i = 0; i < 12; i++) {
+        // Pool com teto: reutiliza partículas mortas; no teto, ignora o
+        // excedente em vez de alocar sem limite.
+        let p = this.fireworkPool.find((f) => !f.active);
+        if (!p) {
+          if (this.fireworkPool.length >= MAX_FIREWORK_PARTICLES) return;
+          const mesh = new THREE.Mesh(
+            SHARED_SPHERE,
+            new THREE.MeshBasicMaterial({ transparent: true, opacity: 1 })
+          );
+          mesh.visible = false;
+          this.fxGroup.add(mesh);
+          p = { mesh, vx: 0, vy: 0, vz: 0, age: 0, life: 1, active: false };
+          this.fireworkPool.push(p);
+        }
         const theta = (i / 12) * Math.PI * 2;
         const phi = (Math.random() - 0.3) * 1.4;
         const spd = 2.8 + Math.random() * 2.2;
-        const mesh = new THREE.Mesh(
-          SHARED_SPHERE,
-          new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 1 })
-        );
-        mesh.position.set(bx, by, bz);
-        mesh.scale.setScalar(0.18);
-        this.fxGroup.add(mesh);
-        this.fireworkBursts.push({
-          mesh,
-          vx: Math.cos(theta) * Math.cos(phi) * spd,
-          vy: Math.sin(phi) * spd + 1.2,
-          vz: Math.sin(theta) * Math.cos(phi) * spd,
-          age: 0,
-          life: 1.1 + Math.random() * 0.45,
-        });
+        (p.mesh.material as THREE.MeshBasicMaterial).color.setHex(color);
+        (p.mesh.material as THREE.MeshBasicMaterial).opacity = 1;
+        p.mesh.position.set(bx, by, bz);
+        p.mesh.scale.setScalar(0.18);
+        p.mesh.visible = true;
+        p.vx = Math.cos(theta) * Math.cos(phi) * spd;
+        p.vy = Math.sin(phi) * spd + 1.2;
+        p.vz = Math.sin(theta) * Math.cos(phi) * spd;
+        p.age = 0;
+        p.life = 1.1 + Math.random() * 0.45;
+        p.active = true;
       }
     }
   }
@@ -1305,7 +1694,7 @@ export class ParkScene3D {
   }
 
   public resize(width: number, height: number): void {
-    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const dpr = this.qualityPixelRatio();
     if (width === this.lastW && height === this.lastH && dpr === this.lastDpr) return;
     this.lastW = width;
     this.lastH = height;
@@ -1333,10 +1722,7 @@ export class ParkScene3D {
     const phase = b.animPhase || timeSec;
 
     if (b.kind === 'roller_coaster' || b.kind === 'mega_looping') {
-      const meshEntry = this.buildingMeshes.get(b.id);
-      const coasterCurve = meshEntry?.group.getObjectByName('')
-        ? undefined
-        : (meshEntry?.group.children[0]?.userData.coasterCurve as THREE.CatmullRomCurve3 | undefined);
+      const coasterCurve = this.buildingMeshes.get(b.id)?.coasterCurve ?? undefined;
       if (coasterCurve) {
         const t = ((phase * 0.14) % 1 + 1) % 1;
         const tNext = (t + 0.03) % 1;
@@ -1429,39 +1815,55 @@ export class ParkScene3D {
     const frac = sim.getDayFraction();
     const isRain = sim.weather === 'rainy';
     const isSnow = sim.weather === 'snowy';
-    const dayColor = new THREE.Color(isRain ? 0x7b96ad : isSnow ? 0xcbe3f5 : 0x8fd3f4);
-    const sunsetColor = new THREE.Color(0xe89c78);
-    const nightColor = new THREE.Color(0x1b2544);
-    const sky = dayColor.clone();
+    this.colDaySky.setHex(isRain ? 0x7b96ad : isSnow ? 0xcbe3f5 : 0x8fd3f4);
+    const sky = this.colSky.copy(this.colDaySky);
 
     let sunIntensity = isRain ? 0.92 : isSnow ? 1.25 : 1.5;
     let hemiIntensity = isRain ? 0.8 : isSnow ? 1.05 : 0.95;
     let nightFactor = 0;
+    let sunsetFactor = 0;
 
+    // Transições com smoothstep: céu/névoa/luzes deslizam sem degraus.
     if (frac >= 0.8) {
-      sky.copy(nightColor);
+      sky.copy(this.colNightSky);
       sunIntensity = 0.55;
       hemiIntensity = 0.5;
       nightFactor = 1;
     } else if (frac >= 0.7) {
-      const t = (frac - 0.7) / 0.1;
-      sky.copy(sunsetColor).lerp(nightColor, t);
+      const t = smoothstep01((frac - 0.7) / 0.1);
+      sky.copy(this.colSunsetSky).lerp(this.colNightSky, t);
       sunIntensity = 1.15 - t * 0.6;
       hemiIntensity = 0.78 - t * 0.28;
       nightFactor = t;
+      sunsetFactor = 1 - t;
     } else if (frac >= 0.58) {
-      const t = (frac - 0.58) / 0.12;
-      sky.lerp(sunsetColor, t);
+      const t = smoothstep01((frac - 0.58) / 0.12);
+      sky.lerp(this.colSunsetSky, t);
       sunIntensity = (isRain ? 0.92 : 1.5) - t * 0.35;
       hemiIntensity = 0.95 - t * 0.17;
+      sunsetFactor = t;
     }
+    this.nightFactor = nightFactor;
 
     (this.scene.background as THREE.Color).copy(sky);
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.copy(sky);
+      // Névoa acompanha clima e noite (mais perto = mais atmosfera).
+      const nearDay = isRain ? 30 : isSnow ? 32 : 38;
+      const farDay = isRain ? 62 : isSnow ? 70 : 82;
+      this.scene.fog.near = nearDay + (24 - nearDay) * nightFactor;
+      this.scene.fog.far = farDay + (54 - farDay) * nightFactor;
     }
     this.sunLight.intensity = sunIntensity;
+    this.sunLight.color
+      .copy(this.colSunDay)
+      .lerp(this.colSunSunset, sunsetFactor)
+      .lerp(this.colSunNight, nightFactor);
     this.hemiLight.intensity = hemiIntensity;
+    this.hemiLight.color.copy(this.colHemiDay).lerp(this.colHemiNight, nightFactor);
+    this.hemiLight.groundColor.copy(this.colGroundDay).lerp(this.colGroundNight, nightFactor);
+    // ACES com exposição coerente: dia um pouco mais aberto, noite contida.
+    this.renderer.toneMappingExposure = 1.12 - nightFactor * 0.1 - (isRain ? 0.04 : 0);
 
     if (this.starPoints) {
       (this.starPoints.material as THREE.PointsMaterial).opacity = nightFactor * 0.9;
@@ -1577,11 +1979,15 @@ export class ParkScene3D {
   private syncTerrain(sim: ParkSimulation): void {
     const plots = getVisiblePlots(sim.unlockedPlots);
     const selectedPlotId = sim.selection?.type === 'plot' ? sim.selection.id : '';
-    const sig = `${sim.parkLevel}:${selectedPlotId}:` + plots
-      .map((p) => `${p.id}:${sim.unlockedPlots.has(p.id) ? 1 : 0}`)
-      .join('|');
-    if (sig === this.lastPlotSig) return;
-    this.lastPlotSig = sig;
+    // Hash numérico por conteúdo (sem montar string por frame).
+    let hash = sim.parkLevel * 31 + plots.length;
+    for (const p of plots) {
+      for (let i = 0; i < p.id.length; i++) hash = (hash * 31 + p.id.charCodeAt(i)) | 0;
+      hash = (hash * 31 + (sim.unlockedPlots.has(p.id) ? 1 : 0)) | 0;
+    }
+    if (hash === this.lastPlotHash && selectedPlotId === this.lastPlotSelectedId) return;
+    this.lastPlotHash = hash;
+    this.lastPlotSelectedId = selectedPlotId;
 
     this.clearGroup(this.terrainGroup);
 
@@ -1670,9 +2076,9 @@ export class ParkScene3D {
       for (let i = 0; i < k.length; i++) hash = (hash * 31 + k.charCodeAt(i)) | 0;
       hash = (hash * 31 + style.charCodeAt(0)) | 0;
     });
-    const sig = `${sim.paths.size}:${hash}`;
-    if (sig === this.lastPathSig) return;
-    this.lastPathSig = sig;
+    if (hash === this.lastPathHash && sim.paths.size === this.lastPathSize) return;
+    this.lastPathHash = hash;
+    this.lastPathSize = sim.paths.size;
 
     this.clearGroup(this.pathGroup);
 
@@ -1697,16 +2103,16 @@ export class ParkScene3D {
         addPart(this.pathGroup, SHARED_CYL, bridgePillarMat, x + 0.14, 0.27, y + 0.86, 0.1, 0.54, 0.1);
         addPart(this.pathGroup, SHARED_CYL, bridgePillarMat, x + 0.86, 0.27, y + 0.86, 0.1, 0.54, 0.1);
         if (sim.pathStyles.get(`${x},${y - 1}`) !== 'bridge') {
-          addPart(this.pathGroup, SHARED_BOX, bridgeRailMat, x + 0.5, 0.7, y + 0.06, 0.96, 0.22, 0.06);
+          addPart(this.pathGroup, SHARED_BOX, bridgeRailMat, x + 0.5, 0.7, y + 0.06, 0.96, 0.22, 0.06, false);
         }
         if (sim.pathStyles.get(`${x},${y + 1}`) !== 'bridge') {
-          addPart(this.pathGroup, SHARED_BOX, bridgeRailMat, x + 0.5, 0.7, y + 0.94, 0.96, 0.22, 0.06);
+          addPart(this.pathGroup, SHARED_BOX, bridgeRailMat, x + 0.5, 0.7, y + 0.94, 0.96, 0.22, 0.06, false);
         }
         if (sim.pathStyles.get(`${x - 1},${y}`) !== 'bridge') {
-          addPart(this.pathGroup, SHARED_BOX, bridgeRailMat, x + 0.06, 0.7, y + 0.5, 0.06, 0.22, 0.96);
+          addPart(this.pathGroup, SHARED_BOX, bridgeRailMat, x + 0.06, 0.7, y + 0.5, 0.06, 0.22, 0.96, false);
         }
         if (sim.pathStyles.get(`${x + 1},${y}`) !== 'bridge') {
-          addPart(this.pathGroup, SHARED_BOX, bridgeRailMat, x + 0.94, 0.7, y + 0.5, 0.06, 0.22, 0.96);
+          addPart(this.pathGroup, SHARED_BOX, bridgeRailMat, x + 0.94, 0.7, y + 0.5, 0.06, 0.22, 0.96, false);
         }
       } else {
         grouped[st].push([x, y]);
@@ -1734,95 +2140,144 @@ export class ParkScene3D {
     for (const t of sim.trees) {
       hash = (hash * 31 + Math.round(t.x * 10) * 7 + Math.round(t.y * 10) * 13 + t.variant) | 0;
     }
-    const sig = `${sim.trees.length}:${hash}`;
-    if (sig === this.lastTreeSig) return;
-    this.lastTreeSig = sig;
+    if (hash === this.lastTreeHash && sim.trees.length === this.lastTreeSize) return;
+    this.lastTreeHash = hash;
+    this.lastTreeSize = sim.trees.length;
 
     this.clearGroup(this.treesGroup);
 
     const trunkMat = makeMat(0x7c4d2b);
-    const leafMatA = makeMat(0x2ea043);
-    const leafMatB = makeMat(0x22863a);
     for (const t of sim.trees) {
-      const s = t.scale;
-      addPart(this.treesGroup, SHARED_CYL, trunkMat, t.x + 0.5, 0.22 * s, t.y + 0.5, 0.14 * s, 0.45 * s, 0.14 * s);
-      addPart(this.treesGroup, SHARED_CONE, leafMatA, t.x + 0.5, 0.62 * s, t.y + 0.5, 0.56 * s, 0.62 * s, 0.56 * s);
-      addPart(this.treesGroup, SHARED_CONE, leafMatB, t.x + 0.5, 0.92 * s, t.y + 0.5, 0.38 * s, 0.45 * s, 0.38 * s);
+      // Variação determinística por posição: cor/escala/rotação estáveis
+      // entre rebuilds, sem duas árvores vizinhas idênticas.
+      const seedA = hash01(Math.round(t.x * 10), Math.round(t.y * 10), t.variant);
+      const seedB = hash01(Math.round(t.y * 10), Math.round(t.x * 10), t.variant + 11);
+      const s = t.scale * (0.9 + seedA * 0.2);
+      const leafStep = Math.floor(seedB * 5) - 2;
+      const leafMatA = makeMat(shadeColor(0x2ea043, leafStep));
+      const leafMatB = makeMat(shadeColor(0x22863a, leafStep));
+      const rotY = seedA * Math.PI;
+      addPart(this.treesGroup, SHARED_CYL, trunkMat, t.x + 0.5, 0.22 * s, t.y + 0.5, 0.14 * s, 0.45 * s, 0.14 * s, false);
+      const coneA = addPart(this.treesGroup, SHARED_CONE, leafMatA, t.x + 0.5, 0.62 * s, t.y + 0.5, 0.56 * s, 0.62 * s, 0.56 * s);
+      coneA.rotation.y = rotY;
+      const coneB = addPart(this.treesGroup, SHARED_CONE, leafMatB, t.x + 0.5, 0.92 * s, t.y + 0.5, 0.38 * s, 0.45 * s, 0.38 * s);
+      coneB.rotation.y = rotY + 0.4;
     }
   }
 
+  /** Coleta referências animáveis uma única vez, na construção do mesh. */
+  private collectBuildingRefs(group: THREE.Group, b: BuildingInstance): BuildingEntry {
+    const entry: BuildingEntry = {
+      group,
+      kind: b.kind,
+      width: b.width,
+      height: b.height,
+      rotation: b.rotation,
+      spin: null,
+      wheel: null,
+      cabs: [],
+      swing: null,
+      gondola: null,
+      cars: [],
+      coasterCurve: null,
+      statusBadge: null,
+      statusBadgeSig: '',
+      queueBadge: null,
+      queueBadgeCount: -1,
+    };
+    const content = group.children[0];
+    if (content) {
+      entry.coasterCurve =
+        (content.userData.coasterCurve as THREE.CatmullRomCurve3 | undefined) ?? null;
+      content.traverse((obj) => {
+        if (obj.name === 'spin') entry.spin = obj;
+        else if (obj.name === 'wheel') entry.wheel = obj;
+        else if (obj.name === 'swing') entry.swing = obj;
+        else if (obj.name === 'gondola') entry.gondola = obj;
+        else if (obj.name.startsWith('cab_')) entry.cabs.push(obj);
+        else if (obj.name.startsWith('coasterCar_')) entry.cars.push(obj);
+      });
+      entry.cars.sort((a, b) => a.name.localeCompare(b.name));
+      entry.cabs.sort((a, b) => a.name.localeCompare(b.name));
+    }
+    return entry;
+  }
+
   private syncBuildings(sim: ParkSimulation, isNight: boolean): void {
-    const activeIds = new Set<string>();
+    const activeIds = this.activeBuildingIds;
+    activeIds.clear();
     const rebuildAllNight = isNight !== this.wasNight;
     this.wasNight = isNight;
 
     for (const b of sim.buildings) {
       activeIds.add(b.id);
-      const sig = `${b.kind}:${b.x}:${b.y}:${b.width}:${b.height}:${b.rotation}:${b.level}:${b.broken ? 1 : 0}`;
-      const existing = this.buildingMeshes.get(b.id);
+      // Comparação só geométrica: mover (x/y), subir de nível ou quebrar
+      // não reconstrói o mesh (posição e badges são atualizados à parte).
+      let entry = this.buildingMeshes.get(b.id);
 
-      if (!existing || existing.sig !== sig || rebuildAllNight) {
-        if (existing) {
-          this.buildingsGroup.remove(existing.group);
-          this.disposeObject3D(existing.group);
+      if (
+        !entry ||
+        entry.kind !== b.kind ||
+        entry.width !== b.width ||
+        entry.height !== b.height ||
+        entry.rotation !== b.rotation ||
+        rebuildAllNight
+      ) {
+        if (entry) {
+          this.buildingsGroup.remove(entry.group);
+          this.disposeObject3D(entry.group);
         }
         const grp = buildBuildingMesh3D(b, isNight);
-        grp.position.set(b.x, 0, b.y);
         this.buildingsGroup.add(grp);
-        this.buildingMeshes.set(b.id, { group: grp, sig });
+        entry = this.collectBuildingRefs(grp, b);
+        this.buildingMeshes.set(b.id, entry);
       }
 
-      const grp = this.buildingMeshes.get(b.id)!.group;
+      const grp = entry.group;
+      grp.position.set(b.x, 0, b.y);
       const buildAge = sim.simTime - b.builtAt;
       if (buildAge >= 0 && buildAge < 0.35) {
         const pop = Math.max(0.25, easeOutBack(buildAge / 0.35));
         grp.scale.set(1, pop, 1);
-      } else {
+      } else if (grp.scale.y !== 1) {
         grp.scale.set(1, 1, 1);
       }
 
-      const content = grp.children[0];
-      if (content) {
-        const spin = content.getObjectByName('spin');
-        if (spin) spin.rotation.y = b.animPhase;
-        const coasterCurve = content.userData.coasterCurve as THREE.CatmullRomCurve3 | undefined;
-        if (coasterCurve) {
-          const baseT = ((b.animPhase * 0.18) % 1 + 1) % 1;
-          for (let i = 0; i < 3; i++) {
-            const car = content.getObjectByName(`coasterCar_${i}`);
-            if (car) {
-              const t = (baseT - i * 0.055 + 1) % 1;
-              const pos = coasterCurve.getPointAt(t);
-              const ahead = coasterCurve.getPointAt((t + 0.015) % 1);
-              car.position.copy(pos);
-              car.lookAt(
-                grp.position.x + b.width * 0.5 + ahead.x,
-                ahead.y,
-                grp.position.z + b.height * 0.5 + ahead.z
-              );
-            }
-          }
-        }
-        const wheel = content.getObjectByName('wheel');
-        if (wheel) {
-          wheel.rotation.z = b.animPhase;
-          // Keep Ferris Wheel gondolas upright
-          for (let i = 0; i < 6; i++) {
-            const cab = wheel.getObjectByName(`cab_${i}`);
-            if (cab) cab.rotation.z = -b.animPhase;
-          }
-        }
-        const swing = content.getObjectByName('swing');
-        if (swing) swing.rotation.x = Math.sin(b.animPhase) * 0.72;
-        const gondola = content.getObjectByName('gondola');
-        if (gondola) {
-          const t = (Math.sin(b.animPhase) + 1) * 0.5;
-          gondola.position.y = b.kind === 'haunted_house' ? 1.7 + t * 0.28 : 0.45 + t * 2.7;
+      if (entry.spin) entry.spin.rotation.y = b.animPhase;
+      if (entry.coasterCurve && entry.cars.length > 0) {
+        const curve = entry.coasterCurve;
+        const baseT = ((b.animPhase * 0.18) % 1 + 1) % 1;
+        for (let i = 0; i < entry.cars.length; i++) {
+          const car = entry.cars[i];
+          const t = (baseT - i * 0.055 + 1) % 1;
+          const pos = curve.getPointAt(t);
+          const ahead = curve.getPointAt((t + 0.015) % 1);
+          car.position.copy(pos);
+          // lookAt em espaço mundial: o carro é filho de `content`
+          // (centro do prédio, rotacionado). Compensa centro + rotação
+          // para a frente do carro acompanhar a curva mesmo girado.
+          const rotY = -((b.rotation ?? 0) * Math.PI) / 2;
+          const cos = Math.cos(rotY);
+          const sin = Math.sin(rotY);
+          car.lookAt(
+            b.x + b.width * 0.5 + ahead.x * cos + ahead.z * sin,
+            ahead.y,
+            b.y + b.height * 0.5 - ahead.x * sin + ahead.z * cos
+          );
         }
       }
+      if (entry.wheel) {
+        entry.wheel.rotation.z = b.animPhase;
+        // Keep Ferris Wheel gondolas upright
+        for (const cab of entry.cabs) cab.rotation.z = -b.animPhase;
+      }
+      if (entry.swing) entry.swing.rotation.x = Math.sin(b.animPhase) * 0.72;
+      if (entry.gondola) {
+        const t = (Math.sin(b.animPhase) + 1) * 0.5;
+        entry.gondola.position.y = b.kind === 'haunted_house' ? 1.7 + t * 0.28 : 0.45 + t * 2.7;
+      }
 
-      // Status badge & level stars sprite
-      let statusBadge = grp.getObjectByName('statusBadge') as THREE.Sprite | undefined;
+      // Status badge & level stars sprite (material só troca se mudar)
       let badgeKey = '';
       let badgeText = '';
       let badgeBg = '';
@@ -1847,46 +2302,51 @@ export class ParkScene3D {
       }
 
       if (badgeText) {
-        if (!statusBadge) {
-          statusBadge = new THREE.Sprite();
-          statusBadge.name = 'statusBadge';
-          statusBadge.renderOrder = 10;
-          grp.add(statusBadge);
+        if (!entry.statusBadge) {
+          entry.statusBadge = new THREE.Sprite();
+          entry.statusBadge.renderOrder = 10;
+          grp.add(entry.statusBadge);
         }
         const badgeY = isShopKind(b.kind) ? 1.5 : 2.35;
-        statusBadge.position.set(b.width * 0.5, badgeY, b.height * 0.5);
-        statusBadge.scale.set(badgeColor === '#FACC15' ? 1.55 : 1.95, 0.45, 1);
-        statusBadge.material = this.getBadgeSpriteMaterial(
-          badgeKey,
-          badgeText,
-          badgeBg,
-          badgeColor
-        );
-        statusBadge.visible = true;
-      } else if (statusBadge) {
-        statusBadge.visible = false;
+        entry.statusBadge.position.set(b.width * 0.5, badgeY, b.height * 0.5);
+        entry.statusBadge.scale.set(badgeColor === '#FACC15' ? 1.55 : 1.95, 0.45, 1);
+        if (entry.statusBadgeSig !== badgeKey) {
+          entry.statusBadgeSig = badgeKey;
+          entry.statusBadge.material = this.getBadgeSpriteMaterial(
+            badgeKey,
+            badgeText,
+            badgeBg,
+            badgeColor
+          );
+        }
+        entry.statusBadge.visible = true;
+      } else if (entry.statusBadge) {
+        entry.statusBadge.visible = false;
+        entry.statusBadgeSig = '';
       }
 
       // Queue counter badge for rides with waiting guests
-      let queueBadge = grp.getObjectByName('queueBadge') as THREE.Sprite | undefined;
       if (isRideKind(b.kind) && b.queue.length > 0 && !b.broken && b.connected) {
-        if (!queueBadge) {
-          queueBadge = new THREE.Sprite();
-          queueBadge.name = 'queueBadge';
-          queueBadge.renderOrder = 9;
-          grp.add(queueBadge);
+        if (!entry.queueBadge) {
+          entry.queueBadge = new THREE.Sprite();
+          entry.queueBadge.renderOrder = 9;
+          grp.add(entry.queueBadge);
         }
-        queueBadge.position.set(b.width * 0.5, 1.55, b.height * 0.5);
-        queueBadge.scale.set(1.45, 0.38, 1);
-        queueBadge.material = this.getBadgeSpriteMaterial(
-          `queue_${b.queue.length}`,
-          `Fila: ${b.queue.length}`,
-          'rgba(43, 42, 39, 0.85)',
-          '#FEF3C7'
-        );
-        queueBadge.visible = true;
-      } else if (queueBadge) {
-        queueBadge.visible = false;
+        entry.queueBadge.position.set(b.width * 0.5, 1.55, b.height * 0.5);
+        entry.queueBadge.scale.set(1.45, 0.38, 1);
+        if (entry.queueBadgeCount !== b.queue.length) {
+          entry.queueBadgeCount = b.queue.length;
+          entry.queueBadge.material = this.getBadgeSpriteMaterial(
+            `queue_${b.queue.length}`,
+            `Fila: ${b.queue.length}`,
+            'rgba(43, 42, 39, 0.85)',
+            '#FEF3C7'
+          );
+        }
+        entry.queueBadge.visible = true;
+      } else if (entry.queueBadge) {
+        entry.queueBadge.visible = false;
+        entry.queueBadgeCount = -1;
       }
     }
 
@@ -1931,83 +2391,129 @@ export class ParkScene3D {
     }
   }
 
+  private actorBridgeY(sim: ParkSimulation, entry: ActorEntry, x: number, y: number): number {
+    const tx = Math.floor(x);
+    const ty = Math.floor(y);
+    if (tx !== entry.tileX || ty !== entry.tileY) {
+      entry.tileX = tx;
+      entry.tileY = ty;
+      entry.bridgeY = sim.pathStyles.get(`${tx},${ty}`) === 'bridge' ? 0.56 : 0;
+    }
+    return entry.bridgeY;
+  }
+
+  /**
+   * Posição exibida com damping exponencial (independente de fps) e rumo
+   * suavizado na direção do movimento. Saltos grandes (spawn, sair de
+   * atração, load) fazem snap em vez de deslizar pelo parque.
+   */
+  private placeActor(entry: ActorEntry, targetX: number, targetY: number, targetZ: number): void {
+    const dx = targetX - entry.dispX;
+    const dz = targetZ - entry.dispZ;
+    const distSq = dx * dx + dz * dz;
+    if (distSq > 2.25) {
+      entry.dispX = targetX;
+      entry.dispY = targetY;
+      entry.dispZ = targetZ;
+    } else {
+      const k = 1 - Math.exp(-this.frameDt * 20);
+      entry.dispX += dx * k;
+      entry.dispZ += dz * k;
+      entry.dispY += (targetY - entry.dispY) * (1 - Math.exp(-this.frameDt * 10));
+      if (distSq > 0.0004) {
+        const desired = Math.atan2(dx, dz);
+        let diff = desired - entry.heading;
+        while (diff > Math.PI) diff -= Math.PI * 2;
+        while (diff < -Math.PI) diff += Math.PI * 2;
+        entry.heading += diff * (1 - Math.exp(-this.frameDt * 12));
+      }
+    }
+    entry.group.position.set(entry.dispX, entry.dispY, entry.dispZ);
+    entry.group.rotation.y = entry.heading;
+  }
+
   private syncActorsAndLitter(sim: ParkSimulation, timeSec: number): void {
-    const activeIds = new Set<string>();
+    const activeIds = this.activeActorKeys;
+    activeIds.clear();
     const isRain = sim.weather === 'rainy';
 
     for (const s of sim.staff) {
-      const key = `staff:${s.id}`;
-      activeIds.add(key);
-      let grp = this.actorMeshes.get(key);
-      if (!grp) {
-        grp = new THREE.Group();
+      activeIds.add(s.id);
+      let entry = this.staffMeshes.get(s.id);
+      if (!entry) {
+        const grp = new THREE.Group();
         const roleColor =
           s.role === 'janitor' ? 0x2563eb : s.role === 'mechanic' ? 0xea580c : 0x16a34a;
-        addPart(grp, SHARED_BOX, makeMat(0x1e293b), -0.05, 0.08, 0, 0.07, 0.16, 0.07).name = 'legL';
-        addPart(grp, SHARED_BOX, makeMat(0x1e293b), 0.05, 0.08, 0, 0.07, 0.16, 0.07).name = 'legR';
-        addPart(grp, SHARED_CYL, makeMat(roleColor), 0, 0.25, 0, 0.2, 0.24, 0.2);
-        addPart(grp, SHARED_BOX, makeMat(roleColor), -0.13, 0.24, 0, 0.06, 0.18, 0.06).name = 'armL';
-        addPart(grp, SHARED_BOX, makeMat(roleColor), 0.13, 0.24, 0, 0.06, 0.18, 0.06).name = 'armR';
-        addPart(grp, SHARED_SPHERE, makeMat(0xfde68a), 0, 0.44, 0, 0.18, 0.18, 0.18);
-        addPart(grp, SHARED_CYL, makeMat(roleColor), 0, 0.54, 0, 0.21, 0.08, 0.21);
+        // Atores não projetam sombra (partes pequenas, muitos por cena).
+        const legL = addPart(grp, SHARED_BOX, makeMat(0x1e293b), -0.05, 0.08, 0, 0.07, 0.16, 0.07, false);
+        const legR = addPart(grp, SHARED_BOX, makeMat(0x1e293b), 0.05, 0.08, 0, 0.07, 0.16, 0.07, false);
+        addPart(grp, SHARED_CYL, makeMat(roleColor), 0, 0.25, 0, 0.2, 0.24, 0.2, false);
+        const armL = addPart(grp, SHARED_BOX, makeMat(roleColor), -0.13, 0.24, 0, 0.06, 0.18, 0.06, false);
+        const armR = addPart(grp, SHARED_BOX, makeMat(roleColor), 0.13, 0.24, 0, 0.06, 0.18, 0.06, false);
+        addPart(grp, SHARED_SPHERE, makeMat(0xfde68a), 0, 0.44, 0, 0.18, 0.18, 0.18, false);
+        addPart(grp, SHARED_CYL, makeMat(roleColor), 0, 0.54, 0, 0.21, 0.08, 0.21, false);
         grp.traverse((o) => {
           o.userData.staffId = s.id;
         });
         this.actorsGroup.add(grp);
-        this.actorMeshes.set(key, grp);
+        entry = {
+          group: grp, legL, legR, armL, armR,
+          balloon: null, umbrella: null, needBubble: null, snack: null,
+          dispX: s.x, dispY: 0, dispZ: s.y, heading: 0, tileX: -999, tileY: -999, bridgeY: 0,
+        };
+        this.staffMeshes.set(s.id, entry);
       }
       const stride = s.state !== 'WORKING' ? Math.sin(timeSec * 10 + s.x + s.y) * 0.42 : 0;
-      const legL = grp.getObjectByName('legL');
-      const legR = grp.getObjectByName('legR');
-      const armL = grp.getObjectByName('armL');
-      const armR = grp.getObjectByName('armR');
-      if (legL) legL.rotation.x = stride;
-      if (legR) legR.rotation.x = -stride;
-      if (armL) armL.rotation.x = -stride * 0.8;
-      if (armR) armR.rotation.x = stride * 0.8;
-      const staffBridgeY =
-        sim.pathStyles.get(`${Math.floor(s.x)},${Math.floor(s.y)}`) === 'bridge' ? 0.56 : 0;
-      grp.position.set(s.x, staffBridgeY, s.y);
+      entry.legL.rotation.x = stride;
+      entry.legR.rotation.x = -stride;
+      entry.armL.rotation.x = -stride * 0.8;
+      entry.armR.rotation.x = stride * 0.8;
+      this.placeActor(entry, s.x, this.actorBridgeY(sim, entry, s.x, s.y), s.y);
     }
+
+    // Reaproveita o mesmo Set para visitantes (staff já foi conferido).
+    this.staffMeshes.forEach((entry, id) => {
+      if (!activeIds.has(id)) {
+        this.actorsGroup.remove(entry.group);
+        this.disposeObject3D(entry.group);
+        this.staffMeshes.delete(id);
+      }
+    });
+    activeIds.clear();
 
     for (const v of sim.visitors) {
       if (v.state === 'USING_BUILDING') continue;
-      const key = `visitor:${v.id}`;
-      activeIds.add(key);
-      let grp = this.actorMeshes.get(key);
-      if (!grp) {
-        grp = new THREE.Group();
+      activeIds.add(v.id);
+      let entry = this.visitorMeshes.get(v.id);
+      if (!entry) {
+        const grp = new THREE.Group();
         const shirt = new THREE.Color(v.shirtColor).getHex();
         const pants = new THREE.Color(v.pantsColor).getHex();
         const skin = new THREE.Color(v.skinColor).getHex();
         const hair = new THREE.Color(v.hairColor).getHex();
-        addPart(grp, SHARED_BOX, makeMat(pants), -0.045, 0.08, 0, 0.065, 0.16, 0.065).name = 'legL';
-        addPart(grp, SHARED_BOX, makeMat(pants), 0.045, 0.08, 0, 0.065, 0.16, 0.065).name = 'legR';
-        addPart(grp, SHARED_CYL, makeMat(shirt), 0, 0.24, 0, 0.18, 0.22, 0.18);
-        addPart(grp, SHARED_BOX, makeMat(shirt), -0.12, 0.24, 0, 0.055, 0.16, 0.055).name = 'armL';
-        addPart(grp, SHARED_BOX, makeMat(shirt), 0.12, 0.24, 0, 0.055, 0.16, 0.055).name = 'armR';
+        const legL = addPart(grp, SHARED_BOX, makeMat(pants), -0.045, 0.08, 0, 0.065, 0.16, 0.065, false);
+        const legR = addPart(grp, SHARED_BOX, makeMat(pants), 0.045, 0.08, 0, 0.065, 0.16, 0.065, false);
+        addPart(grp, SHARED_CYL, makeMat(shirt), 0, 0.24, 0, 0.18, 0.22, 0.18, false);
+        const armL = addPart(grp, SHARED_BOX, makeMat(shirt), -0.12, 0.24, 0, 0.055, 0.16, 0.055, false);
+        const armR = addPart(grp, SHARED_BOX, makeMat(shirt), 0.12, 0.24, 0, 0.055, 0.16, 0.055, false);
         const snack = addPart(grp, SHARED_CYL, makeMat(0xf59e0b), 0.13, 0.18, 0.07, 0.07, 0.09, 0.07, false);
-        snack.name = 'snack';
         snack.visible = false;
-        addPart(grp, SHARED_SPHERE, makeMat(skin), 0, 0.42, 0, 0.16, 0.16, 0.16);
-        addPart(grp, SHARED_SPHERE, makeMat(hair), 0, 0.48, -0.02, 0.15, 0.1, 0.15);
+        addPart(grp, SHARED_SPHERE, makeMat(skin), 0, 0.42, 0, 0.16, 0.16, 0.16, false);
+        addPart(grp, SHARED_SPHERE, makeMat(hair), 0, 0.48, -0.02, 0.15, 0.1, 0.15, false);
 
         const balloon = new THREE.Group();
-        balloon.name = 'balloon';
         addPart(balloon, SHARED_CYL, makeMat(0xe5e7eb), 0.14, 0.48, 0, 0.012, 0.42, 0.012, false);
-        addPart(balloon, SHARED_SPHERE, makeMat(0xec4899), 0.14, 0.72, 0, 0.16, 0.19, 0.16);
+        addPart(balloon, SHARED_SPHERE, makeMat(0xec4899), 0.14, 0.72, 0, 0.16, 0.19, 0.16, false);
         balloon.visible = false;
         grp.add(balloon);
 
         const umbrella = new THREE.Group();
-        umbrella.name = 'umbrella';
         addPart(umbrella, SHARED_CYL, makeMat(0x334155), 0, 0.5, 0, 0.02, 0.35, 0.02, false);
-        addPart(umbrella, SHARED_CONE, makeMat(0x38bdf8), 0, 0.66, 0, 0.42, 0.14, 0.42);
+        addPart(umbrella, SHARED_CONE, makeMat(0x38bdf8), 0, 0.66, 0, 0.42, 0.14, 0.42, false);
         umbrella.visible = false;
         grp.add(umbrella);
 
         const needBubble = new THREE.Sprite();
-        needBubble.name = 'needBubble';
         needBubble.position.set(0, 0.8, 0);
         needBubble.scale.set(0.38, 0.38, 1);
         needBubble.visible = false;
@@ -2017,48 +2523,44 @@ export class ParkScene3D {
           o.userData.visitorId = v.id;
         });
         this.actorsGroup.add(grp);
-        this.actorMeshes.set(key, grp);
+        entry = {
+          group: grp, legL, legR, armL, armR,
+          balloon, umbrella, needBubble, snack,
+          dispX: v.x, dispY: 0, dispZ: v.y, heading: 0, tileX: -999, tileY: -999, bridgeY: 0,
+        };
+        this.visitorMeshes.set(v.id, entry);
       }
-      const bObj = grp.getObjectByName('balloon');
-      if (bObj) bObj.visible = v.hasBalloon;
-      const uObj = grp.getObjectByName('umbrella');
-      if (uObj) uObj.visible = isRain && v.hasUmbrella;
-      const nObj = grp.getObjectByName('needBubble') as THREE.Sprite | undefined;
-      if (nObj) {
+      if (entry.balloon) entry.balloon.visible = v.hasBalloon;
+      if (entry.umbrella) entry.umbrella.visible = isRain && v.hasUmbrella;
+      if (entry.needBubble) {
         const mat = this.getNeedSpriteMaterial(v.urgentNeed);
         if (mat) {
-          nObj.material = mat;
-          nObj.position.y = isRain && v.hasUmbrella ? 0.96 : 0.78;
-          nObj.visible = true;
+          if (entry.needBubble.material !== mat) entry.needBubble.material = mat;
+          entry.needBubble.position.y = isRain && v.hasUmbrella ? 0.96 : 0.78;
+          entry.needBubble.visible = true;
         } else {
-          nObj.visible = false;
+          entry.needBubble.visible = false;
         }
       }
       const visStride = v.state === 'WALKING' || v.state === 'LEAVING' ? Math.sin(timeSec * 9.5 + v.x * 2 + v.y) * 0.4 : 0;
-      const vLegL = grp.getObjectByName('legL');
-      const vLegR = grp.getObjectByName('legR');
-      const vArmL = grp.getObjectByName('armL');
-      const vArmR = grp.getObjectByName('armR');
-      const vSnack = grp.getObjectByName('snack');
-      if (vLegL) vLegL.rotation.x = visStride;
-      if (vLegR) vLegR.rotation.x = -visStride;
-      if (vArmL) vArmL.rotation.x = -visStride * 0.8;
-      if (vArmR) vArmR.rotation.x = visStride * 0.8;
-      if (vSnack) vSnack.visible = v.carryingTrash;
-      const visBridgeY =
-        sim.pathStyles.get(`${Math.floor(v.x)},${Math.floor(v.y)}`) === 'bridge' ? 0.56 : 0;
-      grp.position.set(v.x, visBridgeY, v.y);
+      entry.legL.rotation.x = visStride;
+      entry.legR.rotation.x = -visStride;
+      entry.armL.rotation.x = -visStride * 0.8;
+      entry.armR.rotation.x = visStride * 0.8;
+      if (entry.snack) entry.snack.visible = v.carryingTrash;
+      this.placeActor(entry, v.x, this.actorBridgeY(sim, entry, v.x, v.y), v.y);
     }
 
-    this.actorMeshes.forEach((grp, key) => {
-      if (!activeIds.has(key)) {
-        this.actorsGroup.remove(grp);
-        this.disposeObject3D(grp);
-        this.actorMeshes.delete(key);
+    this.visitorMeshes.forEach((entry, id) => {
+      if (!activeIds.has(id)) {
+        this.actorsGroup.remove(entry.group);
+        this.disposeObject3D(entry.group);
+        this.visitorMeshes.delete(id);
       }
     });
 
-    const activeLitter = new Set<string>();
+    const activeLitter = this.activeLitterKeys;
+    activeLitter.clear();
     sim.litter.forEach((_count, key) => {
       activeLitter.add(key);
       if (!this.litterMeshes.has(key)) {
@@ -2066,6 +2568,8 @@ export class ParkScene3D {
         const m = new THREE.Mesh(SHARED_SPHERE, makeMat(0xe5e7eb));
         m.position.set(lx + 0.5, 0.1, ly + 0.5);
         m.scale.set(0.18, 0.12, 0.18);
+        m.castShadow = false;
+        m.receiveShadow = false;
         m.userData.litterKey = key;
         this.actorsGroup.add(m);
         this.litterMeshes.set(key, m);
@@ -2081,34 +2585,32 @@ export class ParkScene3D {
   }
 
   private syncGhost(sim: ParkSimulation, opts: Render3DOptions): void {
-    this.clearGroup(this.ghostGroup);
     const { tool, hoverTile, movingBuildingId, placementRotation } = opts;
-    if (!hoverTile || tool === 'select') return;
+    const box = this.ghostBox;
+    const arrow = this.ghostArrow;
+    const boxMat = box.material as THREE.MeshBasicMaterial;
+    arrow.visible = false;
+    if (!hoverTile || tool === 'select') {
+      box.visible = false;
+      return;
+    }
 
     if (tool === 'demolish') {
-      const m = new THREE.Mesh(
-        SHARED_BOX,
-        new THREE.MeshBasicMaterial({ color: 0xef4444, transparent: true, opacity: 0.45 })
-      );
-      m.position.set(hoverTile.x + 0.5, 0.15, hoverTile.y + 0.5);
-      m.scale.set(0.95, 0.25, 0.95);
-      this.ghostGroup.add(m);
+      boxMat.color.setHex(0xef4444);
+      boxMat.opacity = 0.45;
+      box.position.set(hoverTile.x + 0.5, 0.15, hoverTile.y + 0.5);
+      box.scale.set(0.95, 0.25, 0.95);
+      box.visible = true;
       return;
     }
 
     if (tool === 'path') {
       const ok = sim.checkPlacement('path', hoverTile.x, hoverTile.y, opts.pathStyle).valid;
-      const m = new THREE.Mesh(
-        SHARED_BOX,
-        new THREE.MeshBasicMaterial({
-          color: ok ? 0x22c55e : 0xef4444,
-          transparent: true,
-          opacity: 0.48,
-        })
-      );
-      m.position.set(hoverTile.x + 0.5, 0.08, hoverTile.y + 0.5);
-      m.scale.set(0.94, 0.1, 0.94);
-      this.ghostGroup.add(m);
+      boxMat.color.setHex(ok ? 0x22c55e : 0xef4444);
+      boxMat.opacity = 0.48;
+      box.position.set(hoverTile.x + 0.5, 0.08, hoverTile.y + 0.5);
+      box.scale.set(0.94, 0.1, 0.94);
+      box.visible = true;
       return;
     }
 
@@ -2134,60 +2636,85 @@ export class ParkScene3D {
       height = chk.height;
     }
 
-    if (!kind) return;
+    if (!kind) {
+      box.visible = false;
+      return;
+    }
 
-    const color = valid ? 0x22c55e : 0xef4444;
-    const box = new THREE.Mesh(
-      SHARED_BOX,
-      new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.42 })
-    );
+    boxMat.color.setHex(valid ? 0x22c55e : 0xef4444);
+    boxMat.opacity = 0.42;
     box.position.set(hoverTile.x + width * 0.5, 0.45, hoverTile.y + height * 0.5);
     box.scale.set(width * 0.94, 0.85, height * 0.94);
-    this.ghostGroup.add(box);
+    box.visible = true;
 
     // Directional front arrow
-    const arrow = new THREE.Mesh(
-      SHARED_CONE,
-      new THREE.MeshBasicMaterial({ color: 0xfacc15 })
-    );
-    const dirOffsets: Record<BuildingRotation, [number, number, number]> = {
-      0: [0, height * 0.5 + 0.25, Math.PI / 2],
-      1: [-width * 0.5 - 0.25, 0, -Math.PI / 2],
-      2: [0, -height * 0.5 - 0.25, -Math.PI / 2],
-      3: [width * 0.5 + 0.25, 0, Math.PI / 2],
-    };
-    const [ox, oz] = dirOffsets[placementRotation];
+    let ox = 0;
+    let oz = 0;
+    if (placementRotation === 0) oz = height * 0.5 + 0.25;
+    else if (placementRotation === 2) oz = -(height * 0.5 + 0.25);
+    else if (placementRotation === 1) ox = -(width * 0.5 + 0.25);
+    else ox = width * 0.5 + 0.25;
     arrow.position.set(hoverTile.x + width * 0.5 + ox, 0.28, hoverTile.y + height * 0.5 + oz);
     arrow.scale.set(0.28, 0.36, 0.28);
+    arrow.rotation.set(0, 0, 0);
     if (placementRotation === 0) arrow.rotation.x = Math.PI / 2;
     else if (placementRotation === 2) arrow.rotation.x = -Math.PI / 2;
     else if (placementRotation === 1) arrow.rotation.z = Math.PI / 2;
     else arrow.rotation.z = -Math.PI / 2;
-    this.ghostGroup.add(arrow);
+    arrow.visible = true;
   }
 
-  private syncNightLights(sim: ParkSimulation, isNight: boolean): void {
-    if (!isNight) {
-      for (const l of this.nightLights) l.intensity = 0;
+  private syncNightLights(sim: ParkSimulation): void {
+    const ramp = smoothstep01((this.nightFactor - 0.45) / 0.4);
+    if (ramp <= 0) {
+      // Dia: luzes fora da cena (visible=false), custo zero.
+      for (const l of this.nightLights) {
+        l.visible = false;
+        l.intensity = 0;
+      }
       return;
     }
-    const sources = sim.buildings.filter(
-      (b) => b.kind === 'lamp_post' || b.kind === 'light_fountain' || b.kind === 'cinema_4d'
-    );
+    // Aloca as luzes às fontes mais perto da câmera (top-K sem alocação).
+    const limit = this.qualityLevel === 'low' ? 4 : MAX_NIGHT_LIGHTS;
+    for (let i = 0; i < MAX_NIGHT_LIGHTS; i++) {
+      this.nightLightSrc[i] = null;
+      this.nightLightDist[i] = Number.POSITIVE_INFINITY;
+    }
+    const camX = this.camera.position.x;
+    const camZ = this.camera.position.z;
+    for (const b of sim.buildings) {
+      if (b.kind !== 'lamp_post' && b.kind !== 'light_fountain' && b.kind !== 'cinema_4d') {
+        continue;
+      }
+      const dx = b.x + b.width * 0.5 - camX;
+      const dz = b.y + b.height * 0.5 - camZ;
+      const d2 = dx * dx + dz * dz;
+      if (d2 >= this.nightLightDist[limit - 1]) continue;
+      let slot = limit - 1;
+      while (slot > 0 && this.nightLightDist[slot - 1] > d2) {
+        this.nightLightDist[slot] = this.nightLightDist[slot - 1];
+        this.nightLightSrc[slot] = this.nightLightSrc[slot - 1];
+        slot--;
+      }
+      this.nightLightDist[slot] = d2;
+      this.nightLightSrc[slot] = b;
+    }
     for (let i = 0; i < this.nightLights.length; i++) {
       const l = this.nightLights[i];
-      const src = sources[i];
+      const src = i < limit ? this.nightLightSrc[i] : null;
       if (!src) {
+        l.visible = false;
         l.intensity = 0;
         continue;
       }
+      l.visible = true;
       l.color.setHex(src.kind === 'lamp_post' ? 0xfde047 : 0x38bdf8);
-      l.intensity = src.kind === 'lamp_post' ? 2.4 : 3.0;
+      l.intensity = (src.kind === 'lamp_post' ? 2.4 : 3.0) * ramp;
       l.position.set(src.x + src.width * 0.5, 1.45, src.y + src.height * 0.5);
     }
   }
 
-  private syncRain(sim: ParkSimulation, cam: Camera3DState): void {
+  private syncRain(sim: ParkSimulation, cam: Camera3DState, dt: number): void {
     if (!this.rainLines) return;
     const isRain = sim.weather === 'rainy';
     this.rainLines.visible = isRain;
@@ -2196,11 +2723,15 @@ export class ParkScene3D {
     this.rainLines.position.set(cam.targetX, 0, cam.targetZ);
     const pos = this.rainLines.geometry.getAttribute('position') as THREE.BufferAttribute;
     const arr = pos.array as Float32Array;
+    // Velocidades em unidades/segundo (antes: incremento fixo por frame,
+    // o dobro da velocidade em telas de 120 Hz).
+    const fall = 25 * dt;
+    const drift = 2.4 * dt;
     for (let i = 0; i < arr.length; i += 6) {
-      arr[i + 1] -= 0.42;
-      arr[i + 4] -= 0.42;
-      arr[i + 0] -= 0.04;
-      arr[i + 3] -= 0.04;
+      arr[i + 1] -= fall;
+      arr[i + 4] -= fall;
+      arr[i + 0] -= drift;
+      arr[i + 3] -= drift;
       if (arr[i + 4] < 0) {
         const ny = 12 + Math.random() * 4;
         const nx = (Math.random() - 0.5) * 34;
@@ -2213,7 +2744,7 @@ export class ParkScene3D {
     pos.needsUpdate = true;
   }
 
-  private syncSnow(sim: ParkSimulation, cam: Camera3DState): void {
+  private syncSnow(sim: ParkSimulation, cam: Camera3DState, timeSec: number, dt: number): void {
     if (!this.snowPoints) return;
     const isSnow = sim.weather === 'snowy';
     this.snowPoints.visible = isSnow;
@@ -2222,11 +2753,12 @@ export class ParkScene3D {
     this.snowPoints.position.set(cam.targetX, 0, cam.targetZ);
     const pos = this.snowPoints.geometry.getAttribute('position') as THREE.BufferAttribute;
     const arr = pos.array as Float32Array;
-    const t = performance.now() * 0.001;
+    const fall = 4.5 * dt;
+    const sway = dt * 60; // preserva a amplitude original (calibrada a 60fps)
     for (let i = 0; i < arr.length; i += 3) {
-      arr[i + 1] -= 0.075;
-      arr[i + 0] += Math.sin(t + i) * 0.015;
-      arr[i + 2] += Math.cos(t * 0.8 + i) * 0.012;
+      arr[i + 1] -= fall;
+      arr[i + 0] += Math.sin(timeSec + i) * 0.015 * sway;
+      arr[i + 2] += Math.cos(timeSec * 0.8 + i) * 0.012 * sway;
       if (arr[i + 1] < 0) {
         arr[i + 1] = 12 + Math.random() * 4;
         arr[i + 0] = (Math.random() - 0.5) * 34;
@@ -2237,13 +2769,12 @@ export class ParkScene3D {
   }
 
   private syncFireworks(dt: number): void {
-    for (let i = this.fireworkBursts.length - 1; i >= 0; i--) {
-      const b = this.fireworkBursts[i];
+    for (const b of this.fireworkPool) {
+      if (!b.active) continue;
       b.age += dt;
       if (b.age >= b.life) {
-        this.fxGroup.remove(b.mesh);
-        (b.mesh.material as THREE.Material).dispose();
-        this.fireworkBursts.splice(i, 1);
+        b.active = false;
+        b.mesh.visible = false;
         continue;
       }
       b.mesh.position.x += b.vx * dt;
@@ -2256,20 +2787,29 @@ export class ParkScene3D {
     }
   }
 
+  /**
+   * Partículas da simulação (burst de construção/demolição/nível etc.)
+   * com pool e teto: meshes/materiais reutilizados, sem criar/descartar
+   * por partícula. O teto da simulação (~140) fica abaixo do pool.
+   */
   private syncParticles(sim: ParkSimulation): void {
-    const active = new Set<number>();
-    for (let i = 0; i < sim.particles.length; i++) {
-      const p = sim.particles[i];
-      active.add(i);
-      let m = this.particleMeshes.get(i);
-      if (!m) {
-        m = new THREE.Mesh(
-          SHARED_SPHERE,
-          new THREE.MeshBasicMaterial({ color: p.color, transparent: true })
-        );
-        this.fxGroup.add(m);
-        this.particleMeshes.set(i, m);
+    const count = Math.min(sim.particles.length, MAX_FX_PARTICLES);
+    while (this.particlePool.length < count) {
+      const m = new THREE.Mesh(
+        SHARED_SPHERE,
+        new THREE.MeshBasicMaterial({ transparent: true })
+      );
+      m.visible = false;
+      this.fxGroup.add(m);
+      this.particlePool.push(m);
+    }
+    for (let i = 0; i < this.particlePool.length; i++) {
+      const m = this.particlePool[i];
+      if (i >= count) {
+        m.visible = false;
+        continue;
       }
+      const p = sim.particles[i];
       const life = Math.max(0, 1 - p.age / Math.max(0.1, p.duration));
       const mat = m.material as THREE.MeshBasicMaterial;
       mat.color.set(p.color);
@@ -2277,18 +2817,13 @@ export class ParkScene3D {
       const sz = Math.max(0.05, p.size * 0.04 * life);
       m.scale.set(sz, sz, sz);
       m.position.set(p.gridX, Math.max(0.12, p.z * 0.03), p.gridY);
+      m.visible = true;
     }
-    this.particleMeshes.forEach((m, idx) => {
-      if (!active.has(idx)) {
-        this.fxGroup.remove(m);
-        this.disposeObject3D(m);
-        this.particleMeshes.delete(idx);
-      }
-    });
   }
 
   private syncFloatingTexts(sim: ParkSimulation): void {
-    const active = new Set<number>();
+    const active = this.activeFloatingIds;
+    active.clear();
     for (const ft of sim.floatingTexts) {
       active.add(ft.id);
       let sp = this.floatingSprites.get(ft.id);
@@ -2319,6 +2854,9 @@ export class ParkScene3D {
       }
       const prog = Math.min(1, ft.age / Math.max(0.1, ft.duration));
       (sp.material as THREE.SpriteMaterial).opacity = 1 - prog * prog;
+      // Pop de entrada (feedback de dinheiro/construção) sem custo extra.
+      const pop = 0.8 + 0.2 * easeOutBack(Math.min(1, prog * 3.5));
+      sp.scale.set(2.1 * pop, 0.52 * pop, 1);
       sp.position.set(ft.gridX, 0.8 + ft.zOffset * 0.02 + prog * 1.1, ft.gridY);
     }
     this.floatingSprites.forEach((sp, id) => {
@@ -2386,6 +2924,15 @@ export class ParkScene3D {
   }
 
   public render(sim: ParkSimulation, opts: Render3DOptions): void {
+    if (this.contextLost) return;
+    // dt real: do App se fornecido, senão medido entre renders.
+    const now = performance.now();
+    const measured = this.lastRenderNow > 0 ? (now - this.lastRenderNow) / 1000 : 1 / 60;
+    this.lastRenderNow = now;
+    const dtRaw = opts.dtSec !== undefined && opts.dtSec > 0 ? opts.dtSec : measured;
+    this.frameDt = Math.min(Math.max(dtRaw, 0.001), 0.05);
+    this.updateAdaptiveQuality(dtRaw);
+
     const rideBuilding = opts.rideCameraBuildingId
       ? sim.buildings.find((b) => b.id === opts.rideCameraBuildingId)
       : undefined;
@@ -2394,16 +2941,17 @@ export class ParkScene3D {
     } else {
       this.applyCamera(opts.camera);
     }
+    this.updateShadowFrustum(opts.camera, rideBuilding);
     const isNight = this.updateAtmosphere(sim, opts.timeSec);
     this.syncTerrain(sim);
     this.syncPaths(sim);
     this.syncTrees(sim);
     this.syncBuildings(sim, isNight);
     this.syncActorsAndLitter(sim, opts.timeSec);
-    this.syncNightLights(sim, isNight);
-    this.syncRain(sim, opts.camera);
-    this.syncSnow(sim, opts.camera);
-    this.syncFireworks(0.016);
+    this.syncNightLights(sim);
+    this.syncRain(sim, opts.camera, this.frameDt);
+    this.syncSnow(sim, opts.camera, opts.timeSec, this.frameDt);
+    this.syncFireworks(this.frameDt);
     this.syncParticles(sim);
     this.syncFloatingTexts(sim);
     this.syncCoverageRing(sim, opts);
@@ -2421,11 +2969,10 @@ export class ParkScene3D {
       -((clientY - rect.top) / rect.height) * 2 + 1
     );
     this.raycaster.setFromCamera(this.ndcVec, this.camera);
-    const hit = new THREE.Vector3();
-    if (!this.raycaster.ray.intersectPlane(this.groundPlane, hit)) {
+    if (!this.raycaster.ray.intersectPlane(this.groundPlane, this.tmpVec3)) {
       return null;
     }
-    return { x: Math.floor(hit.x), y: Math.floor(hit.z) };
+    return { x: Math.floor(this.tmpVec3.x), y: Math.floor(this.tmpVec3.z) };
   }
 
   public pickAtScreen(
@@ -2440,67 +2987,39 @@ export class ParkScene3D {
     );
     this.raycaster.setFromCamera(this.ndcVec, this.camera);
 
-    const actorHits = this.raycaster.intersectObjects(this.actorsGroup.children, true);
-    for (const h of actorHits) {
-      if (h.object.userData.staffId) {
-        return { type: 'staff', id: h.object.userData.staffId };
-      }
-      if (h.object.userData.visitorId) {
-        return { type: 'visitor', id: h.object.userData.visitorId };
-      }
-      if (h.object.userData.litterKey) {
-        const [lx, ly] = (h.object.userData.litterKey as string).split(',').map(Number);
+    // Um único passe ordenado por distância: o objeto visível mais perto
+    // da câmera vence (ator atrás de prédio não é mais selecionado), e
+    // objetos invisíveis (balão/guarda-chuva/badge ocultos) são ignorados.
+    const hits = this.raycaster.intersectObjects(
+      [this.actorsGroup, this.buildingsGroup],
+      true
+    );
+    for (const h of hits) {
+      if (!isVisibleChain(h.object)) continue;
+      const ud = h.object.userData;
+      if (ud.staffId) return { type: 'staff', id: ud.staffId as string };
+      if (ud.visitorId) return { type: 'visitor', id: ud.visitorId as string };
+      if (ud.litterKey) {
+        const [lx, ly] = (ud.litterKey as string).split(',').map(Number);
         return { type: 'litter', x: lx, y: ly };
       }
-    }
-
-    const buildingHits = this.raycaster.intersectObjects(this.buildingsGroup.children, true);
-    for (const h of buildingHits) {
-      if (h.object.userData.buildingId) {
-        const b = sim.buildings.find((item) => item.id === h.object.userData.buildingId);
+      if (ud.buildingId) {
+        const b = sim.buildings.find((item) => item.id === ud.buildingId);
         return {
           type: 'building',
-          id: h.object.userData.buildingId,
+          id: ud.buildingId as string,
           tile: b ? { x: b.x, y: b.y } : { x: Math.floor(h.point.x), y: Math.floor(h.point.z) },
         };
       }
+      // Hit sem identidade (ex.: badge): continua para o próximo.
     }
 
     const tile = this.pickGroundTile(clientX, clientY, rect);
     return tile ? { type: 'ground', tile } : null;
   }
 
-  /**
-   * Libera GPU de uma subárvore removida: geometrias próprias e materiais
-   * não compartilhados (com suas texturas). Geometrias SHARED_* e materiais
-   * dos caches globais/de badge/need continuam vivos para os outros meshes.
-   */
   private disposeObject3D(root: THREE.Object3D): void {
-    const protectedMats = new Set<THREE.Material>([
-      ...SHARED_MATERIALS,
-      ...this.badgeSpriteMats.values(),
-      ...this.needSpriteMats.values(),
-    ]);
-    root.traverse((obj) => {
-      const mesh = obj as THREE.Mesh;
-      if (mesh.geometry && !SHARED_GEOMETRIES.has(mesh.geometry)) {
-        mesh.geometry.dispose();
-      }
-      if ((obj as THREE.InstancedMesh).isInstancedMesh) {
-        (obj as THREE.InstancedMesh).dispose();
-      }
-      const material = (obj as THREE.Mesh).material as
-        | THREE.Material
-        | THREE.Material[]
-        | undefined;
-      if (!material) return;
-      for (const mat of Array.isArray(material) ? material : [material]) {
-        if (protectedMats.has(mat)) continue;
-        const map = (mat as THREE.MeshStandardMaterial).map;
-        if (map) map.dispose();
-        mat.dispose();
-      }
-    });
+    disposeObject3D(root, [...this.badgeSpriteMats.values(), ...this.needSpriteMats.values()]);
   }
 
   private clearGroup(group: THREE.Group): void {
@@ -2512,7 +3031,13 @@ export class ParkScene3D {
   }
 
   public dispose(): void {
+    this.canvasEl.removeEventListener('webglcontextlost', this.handleContextLost);
+    this.canvasEl.removeEventListener('webglcontextrestored', this.handleContextRestored);
+    // Pools (partículas/fogos/ghost/rings) estão na cena: dispose recursivo
+    // libera materiais próprios e preserva geometrias/materiais compartilhados.
     this.disposeObject3D(this.scene);
+    this.particlePool.length = 0;
+    this.fireworkPool.length = 0;
     for (const mat of this.badgeSpriteMats.values()) {
       mat.map?.dispose();
       mat.dispose();
@@ -2527,10 +3052,68 @@ export class ParkScene3D {
   }
 }
 
+/**
+ * Libera GPU de uma subárvore removida: geometrias próprias e materiais
+ * não compartilhados (com suas texturas). Geometrias SHARED_* e materiais
+ * dos caches globais (e os extras protegidos) continuam vivos.
+ */
+function disposeObject3D(root: THREE.Object3D, extraProtected?: Iterable<THREE.Material>): void {
+  const protectedMats = extraProtected
+    ? new Set<THREE.Material>([...SHARED_MATERIALS, ...extraProtected])
+    : SHARED_MATERIALS;
+  root.traverse((obj) => {
+    const mesh = obj as THREE.Mesh;
+    if (mesh.geometry && !SHARED_GEOMETRIES.has(mesh.geometry)) {
+      mesh.geometry.dispose();
+    }
+    if ((obj as THREE.InstancedMesh).isInstancedMesh) {
+      (obj as THREE.InstancedMesh).dispose();
+    }
+    const material = (obj as THREE.Mesh).material as
+      | THREE.Material
+      | THREE.Material[]
+      | undefined;
+    if (!material) return;
+    for (const mat of Array.isArray(material) ? material : [material]) {
+      if (protectedMats.has(mat)) continue;
+      const map = (mat as THREE.MeshStandardMaterial).map;
+      if (map) map.dispose();
+      mat.dispose();
+    }
+  });
+}
+
 const thumbCache = new Map<string, string>();
 let thumbRenderer: THREE.WebGLRenderer | null = null;
 let thumbScene: THREE.Scene | null = null;
 let thumbCamera: THREE.PerspectiveCamera | null = null;
+let thumbIdleTimer: ReturnType<typeof setTimeout> | null = null;
+
+/**
+ * Descarta o segundo contexto WebGL dos thumbnails (renderer, cena e
+ * contexto GL). O cache de imagens (data URLs) é mantido. Chamado
+ * automaticamente após 20s sem gerar thumbnail; pode ser chamado pela UI
+ * ao sair da tela de construção, se quiser liberar antes.
+ */
+export function disposeToolThumbnails(): void {
+  if (thumbIdleTimer !== null) {
+    clearTimeout(thumbIdleTimer);
+    thumbIdleTimer = null;
+  }
+  if (thumbScene) disposeObject3D(thumbScene);
+  if (thumbRenderer) {
+    thumbRenderer.dispose();
+    thumbRenderer.forceContextLoss();
+  }
+  thumbRenderer = null;
+  thumbScene = null;
+  thumbCamera = null;
+}
+
+function scheduleThumbDispose(): void {
+  if (thumbIdleTimer !== null) clearTimeout(thumbIdleTimer);
+  thumbIdleTimer = setTimeout(disposeToolThumbnails, 20000);
+}
 
 function ensureThumbRenderer(): {
   renderer: THREE.WebGLRenderer;
@@ -2551,7 +3134,7 @@ function ensureThumbRenderer(): {
       });
       thumbRenderer.setSize(96, 96, false);
       thumbRenderer.toneMapping = THREE.ACESFilmicToneMapping;
-      thumbRenderer.toneMappingExposure = 1.15;
+      thumbRenderer.toneMappingExposure = 1.12;
 
       thumbScene = new THREE.Scene();
       const hemi = new THREE.HemisphereLight(0xfffaf0, 0x6b7280, 1.1);
@@ -2634,6 +3217,11 @@ export function getToolThumbnail3D(kind: BuildableKind | 'path'): string | null 
 
   const dataUrl = ctx.renderer.domElement.toDataURL('image/png');
   ctx.scene.remove(mesh);
+  // Geometrias próprias do mesh (placas, tubo da montanha-russa etc.) são
+  // liberadas; geometrias/materiais compartilhados com a cena principal
+  // são preservados pelo helper.
+  disposeObject3D(mesh);
   thumbCache.set(kind, dataUrl);
+  scheduleThumbDispose();
   return dataUrl;
 }
