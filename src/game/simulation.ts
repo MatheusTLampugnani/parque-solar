@@ -327,6 +327,11 @@ export class ParkSimulation {
   ): BuildingInstance {
     const def = BUILDING_CATALOG[kind];
     const level: 1 | 2 | 3 = overrides?.level ?? 1;
+    const rotation: BuildingRotation = overrides?.rotation ?? 0;
+    // O footprint precisa refletir a rotação: quem constrói já valida e passa
+    // width/height girados; no load de save (inclusive saves antigos, que só
+    // guardam a rotação) derivamos o tamanho girado a partir dela.
+    const rotatedSize = this.getRotatedSize(kind, rotation);
     const maxStock = getEffectiveMaxStock(kind, level, this.serviceUpgrades);
     const baseQuality = getEffectiveBaseQuality(kind, level);
     return {
@@ -334,9 +339,9 @@ export class ParkSimulation {
       kind,
       x,
       y,
-      width: def.width,
-      height: def.height,
-      rotation: overrides?.rotation ?? 0,
+      width: overrides?.width ?? rotatedSize.width,
+      height: overrides?.height ?? rotatedSize.height,
+      rotation,
       level,
       price: overrides?.price ?? def.defaultPrice,
       totalRevenue: overrides?.totalRevenue ?? 0,
