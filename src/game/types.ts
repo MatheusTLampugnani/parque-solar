@@ -2,7 +2,6 @@ export type GameScreen = 'TITLE_MENU' | 'PLAYING' | 'PAUSED';
 
 export type GameMode = 'career' | 'sandbox';
 
-export type CameraRotation = 0 | 1 | 2 | 3;
 export type BuildingRotation = 0 | 1 | 2 | 3;
 
 export type PathStyle = 'stone' | 'brick' | 'wood' | 'bridge';
@@ -412,13 +411,6 @@ export interface PriceGroupSummary {
   maxPrice: number;
   fairPrice: number;
   dailyRevenue: number;
-}
-
-export interface CameraState {
-  x: number;
-  y: number;
-  zoom: number;
-  rotation: CameraRotation;
 }
 
 export interface HudSnapshot {

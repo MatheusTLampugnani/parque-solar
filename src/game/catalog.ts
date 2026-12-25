@@ -1900,57 +1900,6 @@ export function getBuildingName(kind: BuildingKind): string {
   return BUILDING_CATALOG[kind].name;
 }
 
-const BUILDING_VISUAL_HEIGHTS: Record<BuildingKind, number> = {
-  entrance: 42,
-  carousel: 44,
-  teacups: 30,
-  rainbow_slide: 50,
-  mirror_maze: 40,
-  mini_train: 28,
-  ferris_wheel: 76,
-  bumper_cars: 44,
-  wave_swinger: 60,
-  samba_disc: 40,
-  haunted_house: 48,
-  viking_ship: 64,
-  panoramic_tower: 86,
-  cinema_4d: 46,
-  drop_tower: 98,
-  kamikaze: 74,
-  water_splash: 54,
-  space_simulator: 50,
-  roller_coaster: 60,
-  mega_looping: 72,
-  food_stall: 34,
-  drink_stall: 34,
-  ice_cream_stall: 34,
-  souvenir_shop: 34,
-  pizzeria: 34,
-  restroom: 32,
-  trash_bin: 22,
-  flower_bed: 18,
-  park_tree: 40,
-  bench: 20,
-  picnic_table: 20,
-  food_court_umbrella: 30,
-  hedge_fence: 20,
-  park_map: 32,
-  lamp_post: 36,
-  park_arch: 40,
-  cherry_tree: 40,
-  koi_pond: 18,
-  fountain: 32,
-  festival_banners: 38,
-  garden_gazebo: 46,
-  sun_obelisk: 48,
-  statue: 44,
-  light_fountain: 44,
-};
-
-export function getBuildingVisualHeight(kind: BuildingKind): number {
-  return BUILDING_VISUAL_HEIGHTS[kind] ?? 32;
-}
-
 export function getBuildingUpgradeCost(
   kind: BuildableKind,
   currentLevel: 1 | 2 | 3
