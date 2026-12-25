@@ -64,6 +64,7 @@ import {
   deleteSlotData,
   flushCloudSaves,
   listSaveSlots,
+  onSaveStatus,
   setCloudUserId,
   signInWithGoogle,
   signOutCloud,
@@ -332,9 +333,29 @@ export default function App() {
 
   const handleSignOutCloud = useCallback(async () => {
     sound.playClick();
-    await signOutCloud();
+    // signOutCloud faz flush dos pendentes antes de sair; se algo não
+    // confirmou, avisa em vez de descartar em silêncio.
+    const res = await signOutCloud();
     setCloudUser(null);
-    setCloudError(null);
+    setCloudError(
+      res.ok
+        ? null
+        : 'Saí da conta, mas um save não confirmou na nuvem. Ele continua neste aparelho; entre de novo para sincronizar.'
+    );
+  }, []);
+
+  // Erros de save (cloud/local/quota/corrupção) chegam pelo canal de
+  // status do storage e aparecem nos avisos que já existem.
+  useEffect(() => {
+    return onSaveStatus((event) => {
+      if (event.type === 'cloud-error') {
+        setCloudError(event.message);
+      } else if (event.type === 'cloud-synced') {
+        setCloudError(null);
+      } else {
+        setSaveFeedback(event.message);
+      }
+    });
   }, []);
 
   const flashSaveFeedback = useCallback((msg: string) => {
