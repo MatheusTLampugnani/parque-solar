@@ -1563,6 +1563,402 @@ function addShopDetails(content: THREE.Group, b: BuildingInstance, isNight: bool
   }
 }
 
+/** Detalhe de modelagem do paisagismo. */
+function addSceneryDetails(content: THREE.Group, b: BuildingInstance, isNight: boolean): void {
+  const steel = makeMat(0x64748b, 0.45, 0.4);
+  const darkSteel = makeMat(0x334155, 0.45, 0.45);
+  const wood = makeMat(0xb77942, 0.8);
+  const gold = makeMat(0xfacc15, 0.3, 0.45);
+  const white = makeMat(0xfffdf7, 0.55);
+  const stone = makeMat(0xcbd5e1, 0.85);
+
+  switch (b.kind) {
+    case 'flower_bed': {
+      // Borda de tijolinhos, terra, flores em fileiras com miolo e hastes
+      for (let i = 0; i < 8; i++) {
+        const t = -0.35 + i * 0.1;
+        finePart(content, SHARED_BOX, makeMat(0xb45309, 0.85), t, 0.2, 0.4, 0.09, 0.12, 0.07);
+        finePart(content, SHARED_BOX, makeMat(0xb45309, 0.85), t, 0.2, -0.4, 0.09, 0.12, 0.07);
+        finePart(content, SHARED_BOX, makeMat(0xb45309, 0.85), 0.4, 0.2, t, 0.07, 0.12, 0.09);
+        finePart(content, SHARED_BOX, makeMat(0xb45309, 0.85), -0.4, 0.2, t, 0.07, 0.12, 0.09);
+      }
+      addPart(content, SHARED_BOX, makeMat(0x5b3a1e, 0.95), 0, 0.2, 0, 0.7, 0.06, 0.7, false);
+      const fc = [0xec4899, 0xf59e0b, 0xa855f7, 0x38bdf8, 0xef4444];
+      for (let row = 0; row < 3; row++) {
+        for (let col = 0; col < 4; col++) {
+          const fx = -0.27 + col * 0.18, fz = -0.24 + row * 0.24;
+          finePart(content, SHARED_CYL, makeMat(0x16a34a, 0.85), fx, 0.3, fz, 0.025, 0.16, 0.025);
+          const head = finePart(content, SHARED_SPHERE,
+            makeMat(fc[(row + col) % fc.length], 0.6), fx, 0.41, fz, 0.11, 0.09, 0.11);
+          markAnim(head, 'sway', 0.03, 1.9, row + col * 0.7);
+          finePart(content, SHARED_SPHERE, makeMat(0xfef08a, 0.6), fx, 0.45, fz, 0.05, 0.04, 0.05);
+        }
+      }
+      break;
+    }
+    case 'park_tree':
+    case 'cherry_tree': {
+      const cherry = b.kind === 'cherry_tree';
+      // Tronco afunilado com raízes, galhos e copa em camadas extras
+      const trunk = addPart(content, SHARED_CYL, makeMat(0x6b4423, 0.9), 0, 0.34, 0, 0.2, 0.68, 0.2, false);
+      trunk.scale.x = 0.2; trunk.scale.z = 0.2;
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + idHash01(b.id, 5);
+        beam(content, makeMat(0x6b4423, 0.9), 0, 0.08, 0,
+          Math.cos(a) * 0.24, 0.02, Math.sin(a) * 0.24, 0.045, true);
+        beam(content, makeMat(0x7c4d2b, 0.9), 0, 0.55, 0,
+          Math.cos(a + 0.5) * 0.34, 0.92, Math.sin(a + 0.5) * 0.34, 0.04, true);
+      }
+      const leafA = makeMat(cherry ? 0xf9a8d4 : 0x22c55e, 0.85);
+      const leafB = makeMat(cherry ? 0xf472b6 : 0x15803d, 0.85);
+      addPart(content, SHARED_SPHERE, leafB, 0.24, 0.68, 0.18, 0.42, 0.36, 0.42, false);
+      addPart(content, SHARED_SPHERE, leafA, -0.24, 0.72, -0.14, 0.4, 0.34, 0.4, false);
+      addPart(content, SHARED_SPHERE, leafA, 0, 1.18, 0, 0.44, 0.38, 0.44, false);
+      if (cherry) {
+        // Pétalas caindo em loop (baratas, somem no tier baixo)
+        for (let i = 0; i < 8; i++) {
+          const petal = finePart(content, SHARED_BOX, makeMat(0xfbcfe8, 0.7),
+            -0.35 + idHash01(b.id, 140 + i) * 0.7, 0.9, -0.35 + idHash01(b.id, 150 + i) * 0.7,
+            0.06, 0.015, 0.045);
+          markAnim(petal, 'fall', 0.85, 0.55 + idHash01(b.id, 160 + i) * 0.3, i * 0.83);
+        }
+        // Lanternas de papel nos galhos
+        for (const [lx, lz] of [[-0.34, 0.2], [0.36, -0.12]] as const) {
+          finePart(content, SHARED_SPHERE,
+            isNight ? makeEmissiveMat(0xfda4af, 0xf472b6, 1.3) : makeMat(0xfff1f2, 0.6),
+            lx, 0.62, lz, 0.13, 0.16, 0.13);
+        }
+      } else {
+        // Balanço de corda num galho
+        beam(content, makeMat(0xd6cbb5, 0.9), 0.3, 0.88, 0.16, 0.34, 0.42, 0.16, 0.018, true);
+        beam(content, makeMat(0xd6cbb5, 0.9), 0.42, 0.88, 0.16, 0.42, 0.42, 0.16, 0.018, true);
+        const seat = finePart(content, SHARED_BOX, wood, 0.38, 0.4, 0.16, 0.24, 0.04, 0.14);
+        markAnim(seat, 'sway', 0.05, 1.4);
+      }
+      break;
+    }
+    case 'bench': {
+      // Ripas completas, braços de ferro fundido e parafusos
+      for (let i = 0; i < 3; i++) {
+        finePart(content, SHARED_BOX, makeMat(0xc68b53, 0.8), 0, 0.3 + i * 0.11, -0.14 - i * 0.015, 0.68, 0.07, 0.04);
+      }
+      for (const sx of [-0.3, 0.3]) {
+        const arm = finePart(content, SHARED_BOX, darkSteel, sx, 0.38, 0.02, 0.05, 0.05, 0.4);
+        arm.rotation.x = -0.08;
+        finePart(content, SHARED_CYL, darkSteel, sx, 0.28, 0.18, 0.04, 0.22, 0.04);
+        finePart(content, SHARED_SPHERE, gold, sx, 0.42, 0.2, 0.05, 0.05, 0.05);
+      }
+      break;
+    }
+    case 'picnic_table':
+    case 'food_court_umbrella': {
+      // Pés em X, toalha xadrez, cesta e copos sobre a mesa
+      for (const sx of [-0.24, 0.24]) {
+        const legA = finePart(content, SHARED_BOX, wood, sx, 0.13, 0, 0.06, 0.34, 0.06);
+        legA.rotation.x = 0.55;
+        const legB = finePart(content, SHARED_BOX, wood, sx, 0.13, 0, 0.06, 0.34, 0.06);
+        legB.rotation.x = -0.55;
+      }
+      finePart(content, SHARED_BOX, makeMat(0xfff7e6, 0.85), 0, 0.31, 0, 0.5, 0.025, 0.34);
+      for (let i = 0; i < 4; i++) {
+        finePart(content, SHARED_BOX, makeMat(0xef4444, 0.85), -0.18 + i * 0.12, 0.325, 0, 0.055, 0.012, 0.34);
+      }
+      finePart(content, SHARED_BOX, makeMat(0xd99b52, 0.85), -0.14, 0.38, 0.05, 0.18, 0.12, 0.14);
+      finePart(content, SHARED_TORUS, makeMat(0xb77942, 0.85), -0.14, 0.46, 0.05, 0.16, 0.16, 0.16);
+      finePart(content, SHARED_CYL, makeMat(0x38bdf8, 0.5), 0.16, 0.37, -0.08, 0.07, 0.1, 0.07);
+      finePart(content, SHARED_CYL, makeMat(0xf472b6, 0.5), 0.22, 0.37, 0.08, 0.07, 0.1, 0.07);
+      if (b.kind === 'food_court_umbrella') {
+        // Guarda-sol listrado com babado e ponteira
+        for (let i = 0; i < 8; i++) {
+          const a = (i / 8) * Math.PI * 2;
+          const seg = finePart(content, SHARED_CONE,
+            makeMat(i % 2 ? 0xfffdf7 : 0xe54d3c, 0.65),
+            Math.cos(a) * 0.3, 0.96, Math.sin(a) * 0.3, 0.42, 0.3, 0.42);
+          seg.rotation.set(Math.sin(a) * 0.5, 0, -Math.cos(a) * 0.5);
+        }
+        finePart(content, SHARED_SPHERE, gold, 0, 1.18, 0, 0.07, 0.07, 0.07);
+        bulbRing(content, 0.46, 0.86, 8, isNight, 1);
+      }
+      break;
+    }
+    case 'hedge_fence': {
+      // Volume irregular de folhagem, flores pontuais e base de terra
+      addPart(content, SHARED_BOX, makeMat(0x5b3a1e, 0.95), 0, 0.06, 0, 0.82, 0.1, 0.82, false);
+      const greens = [0x16a34a, 0x22a06b, 0x15803d, 0x22c55e];
+      for (let i = 0; i < 9; i++) {
+        const hx = -0.3 + (i % 3) * 0.3 + (idHash01(b.id, 170 + i) - 0.5) * 0.08;
+        const hz = -0.3 + Math.floor(i / 3) * 0.3 + (idHash01(b.id, 180 + i) - 0.5) * 0.08;
+        const s = 0.34 + idHash01(b.id, 190 + i) * 0.14;
+        addPart(content, SHARED_SPHERE, makeMat(greens[i % greens.length], 0.9),
+          hx, 0.34 + (i % 2) * 0.08, hz, s, s * 0.85, s, false);
+      }
+      for (let i = 0; i < 6; i++) {
+        finePart(content, SHARED_SPHERE,
+          makeMat([0xf472b6, 0xfef08a, 0xfffdf7][i % 3], 0.6),
+          -0.34 + idHash01(b.id, 200 + i) * 0.68, 0.52, -0.34 + idHash01(b.id, 210 + i) * 0.68,
+          0.06, 0.06, 0.06);
+      }
+      break;
+    }
+    case 'lamp_post': {
+      // Poste clássico: base moldada, escada de manutenção, luminária
+      // em gaiola com vidro e chapéu, bandeirinha do parque
+      addPart(content, SHARED_CYL, darkSteel, 0, 0.16, 0, 0.3, 0.22, 0.3, false);
+      finePart(content, SHARED_TORUS, gold, 0, 0.62, 0, 0.13, 0.13, 0.13).rotation.x = Math.PI / 2;
+      finePart(content, SHARED_CONE, darkSteel, 0, 1.24, 0, 0.34, 0.2, 0.34);
+      finePart(content, SHARED_SPHERE, gold, 0, 1.38, 0, 0.06, 0.06, 0.06);
+      for (let i = 0; i < 4; i++) {
+        const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+        beam(content, darkSteel, Math.cos(a) * 0.13, 0.9, Math.sin(a) * 0.13,
+          Math.cos(a) * 0.1, 1.18, Math.sin(a) * 0.1, 0.02, true);
+      }
+      const flag = finePart(content, SHARED_CONE, makeMat(0xf2a922, 0.6), 0.16, 0.86, 0, 0.24, 0.32, 0.03);
+      flag.rotation.z = -Math.PI / 2;
+      markAnim(flag, 'sway', 0.07, 2.0);
+      break;
+    }
+    case 'park_arch': {
+      // Arco imponente: pilares com capitel, letreiro, sol dourado e flores
+      for (const sx of [-0.34, 0.34]) {
+        addPart(content, SHARED_BOX, stone, sx, 0.12, 0, 0.3, 0.16, 0.3, false);
+        addPart(content, SHARED_BOX, makeMat(0xe54d3c, 0.6), sx, 0.98, 0, 0.24, 0.12, 0.24, false);
+        finePart(content, SHARED_SPHERE, gold, sx, 1.12, 0, 0.11, 0.11, 0.11);
+        for (let i = 0; i < 3; i++) {
+          finePart(content, SHARED_SPHERE,
+            makeMat([0xec4899, 0xf59e0b, 0xa855f7][i], 0.6),
+            sx + (i - 1) * 0.09, 0.24, 0.17, 0.08, 0.08, 0.08);
+        }
+      }
+      addPart(content, SHARED_BOX, makeMat(0xb91c1c, 0.6), 0, 1.2, 0, 1.0, 0.1, 0.26, false);
+      addSignPlane(content, 'PARQUE SOLAR', '#B91C1C', '#FDE68A', 0, 1.04, 0.115, 0.92, 0.2);
+      addSignPlane(content, 'PARQUE SOLAR', '#B91C1C', '#FDE68A', 0, 1.04, -0.115, 0.92, 0.2, 0, Math.PI);
+      const sun = new THREE.Group();
+      sun.position.set(0, 1.48, 0);
+      finePart(sun, SHARED_CYL,
+        isNight ? makeEmissiveMat(0xfacc15, 0xf59e0b, 1.5) : makeMat(0xfacc15, 0.35, 0.4),
+        0, 0, 0, 0.3, 0.07, 0.3).rotation.x = Math.PI / 2;
+      for (let i = 0; i < 8; i++) {
+        const a = (i / 8) * Math.PI * 2;
+        const ray = finePart(sun, SHARED_CONE, makeMat(0xf59e0b, 0.45),
+          Math.cos(a) * 0.24, Math.sin(a) * 0.24, 0, 0.09, 0.2, 0.05);
+        ray.rotation.z = a - Math.PI / 2;
+      }
+      markAnim(sun, 'spinZ', 1, 0.35);
+      content.add(sun);
+      bulbLine(content, -0.46, 1.28, 0.14, 0.46, 1.28, 0.14, 9, isNight, 0);
+      break;
+    }
+    case 'fountain':
+    case 'light_fountain': {
+      const light = b.kind === 'light_fountain';
+      // Bacia com borda, coluna em andares, jatos em arco e espuma
+      finePart(content, SHARED_TORUS, stone, 0, 0.27, 0, 0.88, 0.88, 0.88).rotation.x = Math.PI / 2;
+      addPart(content, SHARED_CYL, stone, 0, 0.42, 0, 0.34, 0.1, 0.34, false);
+      addPart(content, SHARED_CYL, stone, 0, 0.66, 0, 0.16, 0.42, 0.16, false);
+      finePart(content, SHARED_CYL, stone, 0, 0.9, 0, 0.4, 0.08, 0.4);
+      const jetMat = light && isNight
+        ? makeEmissiveMat(0x67e8f9, 0x22d3ee, 1.2)
+        : getGlassMaterial(0xbae6fd);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        const jet = beam(content, jetMat, 0, 0.94, 0,
+          Math.cos(a) * 0.34, 0.3, Math.sin(a) * 0.34, 0.028, true);
+        jet.castShadow = false;
+        const foam = finePart(content, SHARED_SPHERE, white,
+          Math.cos(a) * 0.34, 0.28, Math.sin(a) * 0.34, 0.11, 0.06, 0.11);
+        markAnim(foam, 'pulse', 0.25, 2.8, i * 0.9);
+      }
+      const crown = finePart(content, SHARED_SPHERE, jetMat, 0, 1.08, 0, 0.16, 0.22, 0.16);
+      markAnim(crown, 'pulse', 0.2, 3.0);
+      if (light) {
+        bulbRing(content, 0.44, 0.3, 10, isNight, 2);
+        if (isNight) {
+          const halo = new THREE.Sprite(getGlowSpriteMaterial('#67E8F9'));
+          halo.position.set(0, 0.75, 0);
+          halo.scale.set(1.5, 1.5, 1);
+          halo.userData.fineDetail = true;
+          content.add(halo);
+        }
+      }
+      break;
+    }
+    case 'statue': {
+      // Pedestal em degraus, figura dourada com braço erguido e placa
+      addPart(content, SHARED_BOX, stone, 0, 0.08, 0, 0.78, 0.12, 0.78, false);
+      addPart(content, SHARED_BOX, makeMat(0xe2e8f0, 0.8), 0, 0.42, 0, 0.44, 0.5, 0.44, false);
+      finePart(content, SHARED_BOX, gold, 0, 0.42, 0.24, 0.3, 0.18, 0.03);
+      const figure = new THREE.Group();
+      figure.position.set(0, 0.68, 0);
+      finePart(figure, SHARED_CONE, makeMat(0xd97706, 0.35, 0.55), 0, 0.22, 0, 0.34, 0.5, 0.34);
+      finePart(figure, SHARED_BOX, makeMat(0xf59e0b, 0.35, 0.55), 0, 0.52, 0, 0.2, 0.26, 0.14);
+      finePart(figure, SHARED_SPHERE, makeMat(0xfacc15, 0.35, 0.55), 0, 0.76, 0, 0.17, 0.19, 0.17);
+      beam(figure, makeMat(0xf59e0b, 0.35, 0.55), 0.1, 0.6, 0, 0.34, 0.92, 0, 0.05, true);
+      beam(figure, makeMat(0xf59e0b, 0.35, 0.55), -0.1, 0.6, 0, -0.3, 0.38, 0.08, 0.05, true);
+      const orb = finePart(figure, SHARED_SPHERE,
+        isNight ? makeEmissiveMat(0xfde047, 0xfacc15, 1.7) : gold, 0.38, 1.0, 0, 0.13, 0.13, 0.13);
+      markAnim(orb, 'pulse', 0.25, 2.0);
+      for (let i = 0; i < 6; i++) {
+        const a = (i / 6) * Math.PI * 2;
+        finePart(figure, SHARED_CONE, gold,
+          Math.cos(a) * 0.13, 0.9 + Math.sin(a) * 0.05, Math.sin(a) * 0.13, 0.05, 0.14, 0.05);
+      }
+      content.add(figure);
+      break;
+    }
+    case 'sun_obelisk': {
+      // Obelisco afunilado com hieróglifos dourados e sol no topo
+      addPart(content, SHARED_BOX, stone, 0, 0.1, 0, 0.72, 0.14, 0.72, false);
+      const shaft = addPart(content, SHARED_CYL, makeMat(0xe7d8b7, 0.7), 0, 0.85, 0, 0.34, 1.35, 0.34, false);
+      shaft.rotation.y = Math.PI / 4;
+      shaft.scale.x = 0.34; shaft.scale.z = 0.34;
+      for (let i = 0; i < 4; i++) {
+        finePart(content, SHARED_BOX, gold, 0, 0.45 + i * 0.28, 0.19, 0.16, 0.05, 0.03);
+        finePart(content, SHARED_SPHERE, gold, 0.19, 0.58 + i * 0.28, 0, 0.06, 0.06, 0.06);
+      }
+      const sunTop = finePart(content, SHARED_SPHERE,
+        isNight ? makeEmissiveMat(0xfde047, 0xf59e0b, 1.9) : makeMat(0xfacc15, 0.3, 0.5),
+        0, 1.72, 0, 0.3, 0.3, 0.3);
+      markAnim(sunTop, 'pulse', 0.18, 1.8);
+      bulbRing(content, 0.42, 0.2, 8, isNight, 3);
+      break;
+    }
+    case 'park_map': {
+      // Painel inclinado com mapa desenhado, moldura, postes e telhadinho
+      for (const sx of [-0.3, 0.3]) {
+        addPart(content, SHARED_CYL, darkSteel, sx, 0.34, -0.08, 0.06, 0.68, 0.06, false);
+      }
+      const panel = new THREE.Group();
+      panel.position.set(0, 0.72, 0);
+      panel.rotation.x = -0.28;
+      finePart(panel, SHARED_BOX, wood, 0, 0, -0.03, 0.84, 0.62, 0.05);
+      addSignPlane(panel, 'MAPA', '#FEF3C7', '#92400E', 0, 0.2, 0.005, 0.7, 0.16);
+      const spots: Array<[number, number, string]> = [
+        [-0.24, -0.08, '#E54D3C'], [0.02, -0.16, '#2E86DE'], [0.26, -0.06, '#22A06B'],
+        [-0.12, -0.24, '#F2A922'], [0.18, -0.24, '#A855F7'],
+      ];
+      spots.forEach(([px, py, bg]) => {
+        addSignPlane(panel, '●', '#FEF3C7', bg, px, py, 0.005, 0.12, 0.12);
+      });
+      content.add(panel);
+      const roof = addPart(content, SHARED_BOX, getRoofMaterial(0xe54d3c), 0, 1.12, -0.04, 0.95, 0.07, 0.5, false);
+      roof.rotation.x = 0.18;
+      bulbLine(content, -0.42, 1.04, 0.2, 0.42, 1.04, 0.2, 7, isNight, 1);
+      break;
+    }
+    case 'koi_pond': {
+      // Margem de pedras, vitórias-régias com flor, pontezinha e carpas
+      for (let i = 0; i < 12; i++) {
+        const a = (i / 12) * Math.PI * 2;
+        const r = 0.82 + idHash01(b.id, 220 + i) * 0.1;
+        finePart(content, SHARED_ROCK, makeMat(0x9ca3af, 0.95),
+          Math.cos(a) * r, 0.2, Math.sin(a) * r, 0.3, 0.22, 0.3);
+      }
+      for (let i = 0; i < 5; i++) {
+        const lx = -0.55 + idHash01(b.id, 240 + i) * 1.1;
+        const lz = -0.55 + idHash01(b.id, 250 + i) * 1.1;
+        finePart(content, SHARED_CYL, makeMat(0x16a34a, 0.8), lx, 0.29, lz, 0.3, 0.03, 0.3);
+        if (i < 2) {
+          finePart(content, SHARED_SPHERE, makeMat(0xf9a8d4, 0.6), lx, 0.35, lz, 0.11, 0.09, 0.11);
+        }
+      }
+      const bridge = new THREE.Group();
+      bridge.position.set(0, 0.3, 0.55);
+      for (let i = 0; i < 5; i++) {
+        const t = i / 4;
+        const plank = finePart(bridge, SHARED_BOX, wood,
+          -0.5 + t * 1.0, Math.sin(t * Math.PI) * 0.22, 0, 0.2, 0.05, 0.42);
+        plank.rotation.z = Math.cos(t * Math.PI) * 0.45;
+      }
+      for (const sz of [-0.2, 0.2]) {
+        beam(bridge, makeMat(0xdc2626, 0.6), -0.55, 0.18, sz, 0, 0.48, sz, 0.035, true);
+        beam(bridge, makeMat(0xdc2626, 0.6), 0, 0.48, sz, 0.55, 0.18, sz, 0.035, true);
+      }
+      content.add(bridge);
+      const koiColors = [0xf97316, 0xfffdf7, 0xef4444, 0xfacc15];
+      for (let i = 0; i < 4; i++) {
+        const fish = new THREE.Group();
+        const radius = 0.34 + i * 0.11;
+        fish.position.set(radius, 0.3, 0);
+        finePart(fish, SHARED_SPHERE, makeMat(koiColors[i], 0.55), 0, 0, 0, 0.2, 0.07, 0.09);
+        const tail = finePart(fish, SHARED_CONE, makeMat(koiColors[i], 0.55), -0.14, 0, 0, 0.1, 0.16, 0.04);
+        tail.rotation.z = Math.PI / 2;
+        fish.userData.orbitRadius = radius;
+        markAnim(fish, 'orbit', radius, (i % 2 ? -0.5 : 0.65), i * 1.6);
+        content.add(fish);
+      }
+      break;
+    }
+    case 'festival_banners': {
+      // Dois postes com cordas de bandeirinhas coloridas e lanternas
+      for (const sx of [-0.42, 0.42]) {
+        addPart(content, SHARED_CYL, darkSteel, sx, 0.62, 0, 0.06, 1.24, 0.06, false);
+        finePart(content, SHARED_SPHERE, gold, sx, 1.3, 0, 0.08, 0.08, 0.08);
+        addPart(content, SHARED_CYL, stone, sx, 0.07, 0, 0.24, 0.12, 0.24, false);
+      }
+      const flagColors = [0xef4444, 0xf59e0b, 0x22c55e, 0x38bdf8, 0xa855f7, 0xec4899];
+      for (let row = 0; row < 2; row++) {
+        const yTop = 1.22 - row * 0.34;
+        beam(content, darkSteel, -0.42, yTop, 0, 0, yTop - 0.14, 0, 0.018, true);
+        beam(content, darkSteel, 0, yTop - 0.14, 0, 0.42, yTop, 0, 0.018, true);
+        for (let i = 0; i < 7; i++) {
+          const t = (i + 0.5) / 7;
+          const fx = -0.42 + t * 0.84;
+          const fy = yTop - Math.sin(t * Math.PI) * 0.14 - 0.1;
+          const flag = finePart(content, SHARED_CONE,
+            makeMat(flagColors[(i + row * 3) % flagColors.length], 0.65),
+            fx, fy, 0, 0.13, 0.2, 0.025);
+          flag.rotation.x = Math.PI;
+          markAnim(flag, 'sway', 0.06, 2.2, i * 0.6 + row);
+        }
+      }
+      for (const sx of [-0.21, 0.21]) {
+        finePart(content, SHARED_SPHERE,
+          isNight ? makeEmissiveMat(0xfda4af, 0xec4899, 1.3) : makeMat(0xfff1f2, 0.6),
+          sx, 0.62, 0, 0.14, 0.17, 0.14);
+      }
+      break;
+    }
+    case 'garden_gazebo': {
+      // Piso de madeira, pilares com capitel, balaustrada, telhado
+      // cônico em camadas, mesa com flores e trepadeiras
+      addPart(content, SHARED_CYL, makeMat(0xd99b52, 0.85), 0, 0.1, 0, 1.55, 0.12, 1.55, false);
+      addPart(content, SHARED_CYL, makeMat(0xb77942, 0.85), 0, 0.17, 0, 1.35, 0.04, 1.35, false);
+      for (const gx of [-0.62, 0.62]) {
+        for (const gz of [-0.62, 0.62]) {
+          finePart(content, SHARED_BOX, white, gx, 0.95, gz, 0.14, 0.1, 0.14);
+          finePart(content, SHARED_SPHERE, makeMat(0xec4899, 0.65), gx, 0.78, gz, 0.12, 0.12, 0.12);
+          finePart(content, SHARED_SPHERE, makeMat(0x22c55e, 0.85), gx * 1.05, 0.55, gz, 0.14, 0.2, 0.14);
+        }
+      }
+      for (const side of [-0.62, 0.62]) {
+        beam(content, white, -0.62, 0.52, side, 0.62, 0.52, side, 0.04, true);
+        beam(content, white, side, 0.52, -0.62, side, 0.52, 0.62, 0.04, true);
+        for (let i = 0; i < 5; i++) {
+          const t = -0.48 + i * 0.24;
+          if (side > 0 && Math.abs(t) < 0.3) continue; // abertura da frente
+          finePart(content, SHARED_CYL, white, t, 0.36, side, 0.035, 0.32, 0.035);
+          finePart(content, SHARED_CYL, white, side, 0.36, t, 0.035, 0.32, 0.035);
+        }
+      }
+      addPart(content, SHARED_CONE, getRoofMaterial(0x10b981), 0, 1.42, 0, 1.85, 0.62, 1.85, false);
+      finePart(content, SHARED_CONE, getRoofMaterial(0x059669), 0, 1.78, 0, 0.8, 0.42, 0.8);
+      finePart(content, SHARED_SPHERE, gold, 0, 2.05, 0, 0.11, 0.11, 0.11);
+      finePart(content, SHARED_CYL, white, 0, 0.42, 0, 0.5, 0.06, 0.5);
+      finePart(content, SHARED_CYL, steel, 0, 0.28, 0, 0.08, 0.28, 0.08);
+      for (let i = 0; i < 3; i++) {
+        const a = (i / 3) * Math.PI * 2;
+        finePart(content, SHARED_SPHERE,
+          makeMat([0xec4899, 0xf59e0b, 0xa855f7][i], 0.6),
+          Math.cos(a) * 0.14, 0.52, Math.sin(a) * 0.14, 0.1, 0.09, 0.1);
+      }
+      bulbRing(content, 0.72, 1.12, 12, isNight, 2);
+      break;
+    }
+    default:
+      break;
+  }
+}
+
 function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group {
   const root = new THREE.Group();
   const w = b.width;
@@ -2181,6 +2577,7 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
   // Camada de modelagem detalhada por categoria
   if (isRideKind(kind)) addRideDetails(content, b, isNight);
   else if (isShopKind(kind) || kind === 'restroom' || kind === 'trash_bin') addShopDetails(content, b, isNight);
+  else if (isSceneryKind(kind)) addSceneryDetails(content, b, isNight);
 
   // Acabamento genérico por categoria: luzinhas e janelas nas lojas,
   // cerca nas atrações grandes — detalhe que lê de longe sem custo alto.
