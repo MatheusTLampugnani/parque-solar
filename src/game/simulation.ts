@@ -971,6 +971,7 @@ export class ParkSimulation {
       targetBuildingId: null,
       targetLitterKey: null,
       workTimer: 0,
+      taskCheckTimer: Math.random() * 0.35,
       taskLabel:
         role === 'janitor'
           ? 'Patrulhando caminhos'
@@ -2379,12 +2380,25 @@ export class ParkSimulation {
       sawBrokenCount: 0,
       sawOutOfStockCount: 0,
       unmetNeedCount: 0,
+      goalRetryTimer: 0,
+      penaltyCooldownTimer: 0,
       favoriteRideName: null,
     };
 
     this.visitors.push(visitor);
     this.visitorMap.set(visitor.id, visitor);
     this.chooseNextGoal(visitor);
+  }
+
+  /**
+   * Penalidade de frustração com cooldown de 5s por visitante: sem isso,
+   * redecidir objetivo todo frame zerava a felicidade em frações de
+   * segundo e travava a review em <=2 estrelas.
+   */
+  private registerFrustration(v: Visitor, apply: () => void): void {
+    if (v.penaltyCooldownTimer > 0) return;
+    v.penaltyCooldownTimer = 5;
+    apply();
   }
 
   private chooseNextGoal(v: Visitor): void {
@@ -2436,7 +2450,9 @@ export class ParkSimulation {
           v.thought = 'Indo ao banheiro!';
           return;
         }
-        v.unmetNeedCount += 1;
+        this.registerFrustration(v, () => {
+          v.unmetNeedCount += 1;
+        });
         v.thought = 'Preciso de um banheiro!';
         v.urgentNeed = 'bladder';
       } else if (check.need === 'hunger') {
@@ -2448,7 +2464,9 @@ export class ParkSimulation {
           (b) => b.connected && b.kind !== 'entrance' && ALL_FOOD_KINDS.includes(b.kind) && b.stock > 0
         );
         if (!hasStockedFood) {
-          v.unmetNeedCount += 1;
+          this.registerFrustration(v, () => {
+            v.unmetNeedCount += 1;
+          });
         }
         if (v.hunger < 28) {
           v.thought = 'Estou com fome!';
@@ -2459,7 +2477,9 @@ export class ParkSimulation {
           v.thought = 'Preciso de uma bebida gelada!';
           return;
         }
-        v.unmetNeedCount += 1;
+        this.registerFrustration(v, () => {
+          v.unmetNeedCount += 1;
+        });
         v.thought = 'Estou com muita sede!';
         v.urgentNeed = 'thirst';
       } else if (check.need === 'fun') {
@@ -2523,6 +2543,9 @@ export class ParkSimulation {
     }
 
     v.path = [];
+    // Sem rota/objetivo: espera 0,75–1,25s antes de redecidir (antes era
+    // todo frame, com BFS e chave nova de cache a cada tentativa).
+    v.goalRetryTimer = 0.75 + Math.random() * 0.5;
   }
 
   private tryRouteToKind(
@@ -2597,18 +2620,24 @@ export class ParkSimulation {
 
     if (scored.length === 0) {
       if (sawTooExpensive) {
-        v.overpricedCount += 1;
+        this.registerFrustration(v, () => {
+          v.overpricedCount += 1;
+          v.happiness = Math.max(0, v.happiness - 6);
+        });
         v.thought = 'Achei os preços caros demais!';
         v.urgentNeed = 'angry';
-        v.happiness = Math.max(0, v.happiness - 6);
       } else if (sawBroken) {
-        v.sawBrokenCount += 1;
+        this.registerFrustration(v, () => {
+          v.sawBrokenCount += 1;
+          v.happiness = Math.max(0, v.happiness - 5);
+        });
         v.thought = 'Que pena, a atração está quebrada!';
-        v.happiness = Math.max(0, v.happiness - 5);
       } else if (sawOutOfStock) {
-        v.sawOutOfStockCount += 1;
+        this.registerFrustration(v, () => {
+          v.sawOutOfStockCount += 1;
+          v.happiness = Math.max(0, v.happiness - 5);
+        });
         v.thought = 'A loja está sem estoque!';
-        v.happiness = Math.max(0, v.happiness - 5);
       }
       return false;
     }
@@ -3141,6 +3170,8 @@ export class ParkSimulation {
 
     for (const v of this.visitors) {
       v.timeInPark += simDt;
+      if (v.goalRetryTimer > 0) v.goalRetryTimer -= simDt;
+      if (v.penaltyCooldownTimer > 0) v.penaltyCooldownTimer -= simDt;
 
       if (v.state === 'USING_BUILDING') {
         const b = this.buildings.find((item) => item.id === v.usingBuildingId);
@@ -3293,7 +3324,9 @@ export class ParkSimulation {
           }
         }
 
-        this.chooseNextGoal(v);
+        if (v.goalRetryTimer <= 0) {
+          this.chooseNextGoal(v);
+        }
       }
     }
 

@@ -64,8 +64,12 @@ export function updateAllStaff(world: StaffWorldAdapter, simDt: number): void {
       continue;
     }
 
-    // Opportunistic check while patrolling: grab urgent task immediately if one appears
-    if (member.state === 'PATROLLING') {
+    if (member.taskCheckTimer > 0) member.taskCheckTimer -= simDt;
+
+    // Opportunistic check while patrolling, throttled to ~0.35s per member
+    // (antes: filter+sort de todos os prédios a cada frame, por funcionário).
+    if (member.state === 'PATROLLING' && member.taskCheckTimer <= 0) {
+      member.taskCheckTimer = 0.35 + Math.random() * 0.2;
       if (tryAssignUrgentTask(world, member)) {
         continue;
       }
@@ -100,9 +104,17 @@ export function updateAllStaff(world: StaffWorldAdapter, simDt: number): void {
       continue;
     }
 
-    // Pick new task or patrol route
-    if (!tryAssignUrgentTask(world, member)) {
-      assignPatrolRoute(world, member);
+    // Pick new task or patrol route. Sem rota de patrulha (isolado), o
+    // backoff de 1s evita BFS repetido a cada frame poluindo o PathCache.
+    if (member.taskCheckTimer > 0) {
+      if (!assignPatrolRoute(world, member)) {
+        member.taskCheckTimer = 1;
+      }
+    } else {
+      member.taskCheckTimer = 0.35 + Math.random() * 0.2;
+      if (!tryAssignUrgentTask(world, member) && !assignPatrolRoute(world, member)) {
+        member.taskCheckTimer = 1;
+      }
     }
   }
 }
@@ -377,8 +389,8 @@ function completeStaffTask(world: StaffWorldAdapter, member: StaffMember): void 
   }
 }
 
-function assignPatrolRoute(world: StaffWorldAdapter, member: StaffMember): void {
-  if (world.reachablePathList.length === 0) return;
+function assignPatrolRoute(world: StaffWorldAdapter, member: StaffMember): boolean {
+  if (world.reachablePathList.length === 0) return false;
   const currTile: GridPoint = {
     x: clamp(Math.floor(member.x), -12, GRID_SIZE + 11),
     y: clamp(Math.floor(member.y), -12, GRID_SIZE - 1),
@@ -402,5 +414,7 @@ function assignPatrolRoute(world: StaffWorldAdapter, member: StaffMember): void 
         : member.role === 'mechanic'
           ? 'Patrulhando atrações'
           : 'Verificando lojas';
+    return true;
   }
+  return false;
 }

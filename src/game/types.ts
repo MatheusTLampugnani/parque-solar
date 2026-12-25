@@ -290,6 +290,8 @@ export interface StaffMember {
   targetBuildingId: string | null;
   targetLitterKey: string | null;
   workTimer: number;
+  /** Throttle da reavaliação de tarefas urgentes (segundos restantes). */
+  taskCheckTimer: number;
   taskLabel: string;
   tasksCompleted: number;
   walkPhase: number;
@@ -357,6 +359,10 @@ export interface Visitor {
   sawBrokenCount: number;
   sawOutOfStockCount: number;
   unmetNeedCount: number;
+  /** Espera antes de redecidir objetivo sem rota (evita BFS todo frame). */
+  goalRetryTimer: number;
+  /** Cooldown entre penalidades de necessidade/preço/quebra (segundos). */
+  penaltyCooldownTimer: number;
   favoriteRideName: string | null;
 }
 
