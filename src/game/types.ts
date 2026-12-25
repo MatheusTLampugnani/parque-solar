@@ -483,6 +483,8 @@ export interface HudSnapshot {
 export interface SaveDataV3 {
   version: 1 | 2 | 3 | 4 | 5;
   savedAt: number;
+  /** Próximo sufixo numérico para gerar IDs. Ausente em saves antigos. */
+  nextId?: number;
   gameMode?: GameMode;
   money: number;
   day: number;

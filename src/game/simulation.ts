@@ -202,6 +202,29 @@ export class ParkSimulation {
     return `${prefix}_${this.nextId++}`;
   }
 
+  /**
+   * Restaura o contador de IDs ao carregar um save. Saves novos trazem
+   * `nextId`; saves antigos não, então derivamos um valor seguro a partir
+   * do maior sufixo numérico já usado (prédios, staff e reviews), para que
+   * entidades novas nunca colidam com IDs carregados.
+   */
+  private restoreNextIdCounter(data: SaveDataV3): void {
+    let highest = 0;
+    const scan = (id: unknown): void => {
+      if (typeof id !== 'string') return;
+      const match = /_(\d+)$/.exec(id);
+      if (match) highest = Math.max(highest, Number(match[1]));
+    };
+    for (const b of data.buildings || []) scan(b.id);
+    for (const s of data.staff || []) scan(s.id);
+    for (const r of data.reviews || []) scan(r.id);
+    const saved =
+      typeof data.nextId === 'number' && Number.isFinite(data.nextId)
+        ? Math.floor(data.nextId)
+        : 0;
+    this.nextId = Math.max(1, saved, highest + 1);
+  }
+
   public getParkRating(): number {
     return this.cachedRating;
   }
@@ -413,6 +436,10 @@ export class ParkSimulation {
     this.completedMissionIds.clear();
     this.activeMissionIds = pickReplacementMissions(this.completedMissionIds, [], 1, 3);
     this.selection = null;
+    // Jogo novo/demo começa do zero; no load, restoreNextIdCounter avança
+    // o contador para além dos IDs do save antes de gerar qualquer ID novo.
+    this.nextId = 1;
+    this.nextFloatId = 1;
     this.spawnTimer = 1.0;
     this.autoSaveTimer = 0;
     this.ratingTimer = 0;
@@ -658,6 +685,7 @@ export class ParkSimulation {
     const data: SaveDataV3 = {
       version: 5,
       savedAt: Date.now(),
+      nextId: this.nextId,
       gameMode: this.gameMode,
       money: Math.round(this.money),
       day: this.day,
@@ -721,6 +749,7 @@ export class ParkSimulation {
     this.isDemoMode = false;
     this.activeSlot = slot;
     this.resetBaseState();
+    this.restoreNextIdCounter(data);
     this.gameMode = data.gameMode === 'sandbox' ? 'sandbox' : 'career';
     this.money = typeof data.money === 'number' ? data.money : STARTING_MONEY;
     this.day = typeof data.day === 'number' ? Math.max(1, data.day) : 1;
