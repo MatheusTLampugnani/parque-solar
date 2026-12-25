@@ -108,6 +108,8 @@ const pendingCloudSaves = new Map<number, PendingCloudSave>();
 const slotGenerations = new Map<number, number>();
 /** null = ainda não sabemos; false = RPC ausente no banco (fallback direto). */
 let cloudRpcAvailable: boolean | null = null;
+/** Se a RPC não existia, retesta depois (migration pode ser aplicada com o jogo aberto). */
+let cloudRpcRetryAt = 0;
 
 function slotGeneration(slot: number): number {
   return slotGenerations.get(slot) ?? 0;
@@ -176,7 +178,7 @@ async function upsertCloudSlot(
   if (!supabase) return { ok: false, error: 'Supabase não configurado' };
   const savedAt = payloadSavedAt(data);
 
-  if (cloudRpcAvailable !== false) {
+  if (cloudRpcAvailable !== false || Date.now() >= cloudRpcRetryAt) {
     try {
       const { data: applied, error } = await supabase.rpc(CLOUD_RPC, {
         p_slot: slot,
@@ -191,6 +193,7 @@ async function upsertCloudSlot(
         return { ok: false, error: error.message };
       }
       cloudRpcAvailable = false;
+      cloudRpcRetryAt = Date.now() + 5 * 60 * 1000;
     } catch (err) {
       return { ok: false, error: err instanceof Error ? err.message : 'Erro de rede na nuvem' };
     }
