@@ -46,10 +46,23 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const [internalSlot, setInternalSlot] = useState<number>(defaultSlot);
   const selectedSlot = controlledSlot ?? internalSlot;
   const setSelectedSlot = (slot: number) => {
+    setConfirmRestart(null);
     setInternalSlot(slot);
     onSelectSlot?.(slot);
   };
   const [confirmDeleteSlot, setConfirmDeleteSlot] = useState<number | null>(null);
+  // Reiniciar apaga o parque do slot: exige segundo clique de confirmação.
+  const [confirmRestart, setConfirmRestart] = useState<{ slot: number; mode: GameMode } | null>(
+    null
+  );
+  const handleRestartClick = (mode: GameMode) => {
+    if (confirmRestart?.slot === selectedSlot && confirmRestart.mode === mode) {
+      setConfirmRestart(null);
+      onNewSlot(selectedSlot, mode);
+    } else {
+      setConfirmRestart({ slot: selectedSlot, mode });
+    }
+  };
 
   const activeSummary = slots.find((s) => s.slot === selectedSlot) ?? slots[0];
 
@@ -295,19 +308,23 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               <div className="grid grid-cols-2 sm:flex landscape-short:flex gap-2 landscape-short:gap-1.5">
                 <button
                   type="button"
-                  onClick={() => onNewSlot(selectedSlot, 'career')}
+                  onClick={() => handleRestartClick('career')}
                   className="park-btn justify-center inline-flex items-center gap-1.5 px-3.5 landscape-short:px-2.5 min-h-[44px] landscape-short:min-h-[34px] py-2.5 sm:py-3 landscape-short:py-1.5 rounded-xl landscape-short:rounded-lg bg-[#FFFDF7] hover:bg-[#F5EFE2] text-[#2B2A27] border-2 border-[#D7CEBC] font-semibold text-xs landscape-short:text-[11px] shadow-[0_3px_0_rgba(43,42,39,0.1)] landscape-short:shadow-[0_2px_0_rgba(43,42,39,0.1)] cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Compass className="w-3.5 h-3.5 text-[#D97706]" />
-                  Reiniciar Carreira
+                  {confirmRestart?.slot === selectedSlot && confirmRestart.mode === 'career'
+                    ? 'Apagar e reiniciar?'
+                    : 'Reiniciar Carreira'}
                 </button>
                 <button
                   type="button"
-                  onClick={() => onNewSlot(selectedSlot, 'sandbox')}
+                  onClick={() => handleRestartClick('sandbox')}
                   className="park-btn justify-center inline-flex items-center gap-1.5 px-3.5 landscape-short:px-2.5 min-h-[44px] landscape-short:min-h-[34px] py-2.5 sm:py-3 landscape-short:py-1.5 rounded-xl landscape-short:rounded-lg bg-[#FFFDF7] hover:bg-[#F5EFE2] text-[#2B2A27] border-2 border-[#D7CEBC] font-semibold text-xs landscape-short:text-[11px] shadow-[0_3px_0_rgba(43,42,39,0.1)] landscape-short:shadow-[0_2px_0_rgba(43,42,39,0.1)] cursor-pointer whitespace-nowrap shrink-0"
                 >
                   <Sparkles className="w-3.5 h-3.5 text-[#2563EB]" />
-                  Reiniciar Livre
+                  {confirmRestart?.slot === selectedSlot && confirmRestart.mode === 'sandbox'
+                    ? 'Apagar e reiniciar?'
+                    : 'Reiniciar Livre'}
                 </button>
               </div>
             </>

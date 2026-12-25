@@ -601,14 +601,12 @@ export default function App() {
 
   const handleToggleDrawer = useCallback(
     (drawer: Exclude<RightDrawerKind, 'none'>) => {
-      setRightDrawer((prev) => {
-        const next = prev === drawer ? 'none' : drawer;
-        if (next !== 'none' && simRef.current) {
-          simRef.current.selection = null;
-          syncHud();
-        }
-        return next;
-      });
+      const next = rightDrawerRef.current === drawer ? 'none' : drawer;
+      if (next !== 'none' && simRef.current) {
+        simRef.current.selection = null;
+        syncHud();
+      }
+      setRightDrawer(next);
       sound.playClick();
     },
     [syncHud]
@@ -1302,7 +1300,9 @@ export default function App() {
         }
       }
 
-      if (scene3dRef.current) {
+      // Pausado: mantém o último frame congelado atrás do modal, sem
+      // gastar GPU renderizando a cena a cada rAF.
+      if (scene3dRef.current && mode !== 'PAUSED') {
         scene3dRef.current.resize(window.innerWidth, window.innerHeight);
         scene3dRef.current.render(sim, {
           camera: camera3dRef.current,
@@ -1891,6 +1891,20 @@ export default function App() {
     p.mode = 'none';
   };
 
+  // Gesto cancelado pelo sistema (notificação, troca de app...) NÃO pode
+  // construir/mover/selecionar como se fosse um pointerup normal.
+  const handlePointerCancel = (e: React.PointerEvent<HTMLCanvasElement>) => {
+    activePointersRef.current.delete(e.pointerId);
+    if (activePointersRef.current.size < 2) {
+      pinchRef.current = null;
+    }
+    moveStartedOnDownRef.current = false;
+    pointerRef.current.isDown = false;
+    pointerRef.current.mode = 'none';
+    pointerRef.current.dragged = false;
+    if (e.pointerType === 'touch') hoverTileRef.current = null;
+  };
+
   const handleWheel = (e: React.WheelEvent<HTMLCanvasElement>) => {
     if (screenRef.current !== 'PLAYING') return;
     const factor = e.deltaY < 0 ? 0.12 : -0.12;
@@ -2004,7 +2018,7 @@ export default function App() {
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onPointerUp={handlePointerUp}
-        onPointerCancel={handlePointerUp}
+        onPointerCancel={handlePointerCancel}
         onPointerLeave={() => {
           hoverTileRef.current = null;
         }}
