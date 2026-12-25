@@ -1,7 +1,7 @@
 {
   "name": "Parque Solar — Gestão de Parque de Diversões",
   "short_name": "Parque Solar",
-  "description": "Jogo 2D isométrico de gestão de parque de diversões. Construa caminhos, atrações e lojas, gerencie preços e encante seus visitantes.",
+  "description": "Jogo 3D de gestão de parque de diversões. Construa caminhos, atrações e lojas, gerencie preços e encante seus visitantes.",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

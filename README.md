@@ -1,18 +1,18 @@
 # Parque Solar
 
-Jogo 2D isométrico de gestão de parque de diversões feito com **React**, **TypeScript**, **Tailwind CSS v4** e **HTML5 Canvas**. Construa caminhos, atrações, lojas e paisagismo, gerencie preços e equipe, cumpra missões e acompanhe seu parque ganhar vida dia e noite.
+Jogo **3D** de gestão de parque de diversões feito com **React**, **TypeScript**, **Three.js** e **Tailwind CSS v4**. Construa caminhos, atrações, lojas e paisagismo, gerencie preços e equipe, cumpra missões e acompanhe seu parque ganhar vida dia e noite.
 
 ## Principais Recursos
 
 - **Modos de jogo e 3 espaços de salvamento**:
   - **Modo Carreira**: comece com orçamento inicial, ganhe XP, desbloqueie novas construções e expanda o terreno comprando novos lotes.
   - **Modo Livre (Sandbox)**: comece com R$ 50.000, todo o terreno liberado e todas as construções desbloqueadas.
-  - Salvamento automático a cada 30 segundos e salvamento manual em até 3 espaços independentes no navegador.
+  - Salvamento automático a cada 30 segundos e salvamento manual em até 3 espaços independentes no navegador, com sincronização opcional na nuvem (Supabase, login com Google) quando configurada.
 - **Catálogo de construção**:
-  - **Caminhos**: 3 estilos de piso (Pedra, Tijolo e Madeira).
-  - **7 Atrações**: Carrossel, Xícaras, Roda-Gigante, Carrinhos Bate-Bate, Barco Viking, Torre de Queda e Montanha-Russa.
+  - **Caminhos**: 4 estilos de piso (Pedra, Tijolo, Madeira e Ponte).
+  - **19 Atrações**: do Carrossel e Roda-Gigante à Montanha-Russa, Kamikaze, Cinema 4D e Mega Looping.
   - **7 Serviços e Lojas**: Lanchonete, Bebidas, Banheiro, Lixeira, Sorveteria, Loja de Lembranças e Pizzaria.
-  - **8 Itens de Paisagismo**: canteiros, árvores, bancos, cercas vivas, postes de luz, arco, fonte e estátua.
+  - **17 Itens de Paisagismo**: canteiros, árvores, bancos, cercas vivas, postes de luz, arco, fontes, lago de carpas, gazebo e estátua.
   - Ferramentas para **mover** construções sem custo, **rotacionar** estruturas e **demolir** com reembolso parcial.
 - **Gestão completa**:
   - Ajuste do ingresso do parque e de cada atração/loja com indicação de preço justo.
@@ -21,8 +21,8 @@ Jogo 2D isométrico de gestão de parque de diversões feito com **React**, **Ty
   - Painéis de **Finanças** (com histórico e gráfico de lucro diário), **Missões**, **Progressão de Níveis** e **Avaliações** dos visitantes.
 - **Simulação dinâmica**:
   - Visitantes com pathfinding, filas, humor, pensamentos e necessidades individuais (fome, sede, diversão e banheiro).
-  - Ciclo de **dia, entardecer e noite** (com iluminação dos postes), clima dinâmico (**sol e chuva**) e eventos especiais.
-  - Mapa 18×18 dividido em 9 lotes expansíveis (6×6 cada) e câmera com rotação em 4 ângulos.
+  - Ciclo de **dia, entardecer e noite** (com iluminação dos postes), clima dinâmico (**sol, chuva e neve**) e eventos especiais.
+  - Terreno em lotes de 6×6 expansíveis em anéis ao redor do parque inicial e câmera 3D orbital livre (girar, aproximar e passear pelo parque).
 - **PWA e Responsividade Mobile**:
   - Suporte a instalação como **PWA** (Manifest + Service Worker com cache do app shell).
   - Interface adaptada para **desktop**, **celular em retrato** e **celular em tela deitada (paisagem)** com layout compacto e respeito às áreas seguras (`safe-area-inset`).
@@ -73,7 +73,8 @@ Suporte nativo via **Gamepad API** com mira central estilo console, vibração (
 - [Vite 8](https://vite.dev/)
 - [Tailwind CSS v4](https://tailwindcss.com/)
 - [Lucide React](https://lucide.dev/)
-- Renderização 2D isométrica em **HTML5 Canvas** e áudio procedural com **Web Audio API**
+- [Three.js](https://threejs.org/) para a renderização **3D** (WebGL) e áudio procedural com **Web Audio API**
+- [Supabase](https://supabase.com/) (opcional) para login com Google e sincronização dos saves na nuvem
 
 ## Estrutura do Projeto
 
@@ -85,8 +86,9 @@ parque-solar/
 │   └── sw.js                 # Service Worker
 ├── src/
 │   ├── components/           # Tela inicial, HUD, barra de construção, painéis e modal de pausa
-│   ├── game/                 # Motor da simulação, renderizador isométrico, pathfinding, catálogo, áudio e saves
-│   ├── App.tsx               # Loop principal, câmera, entradas de mouse/teclado/toque e overlays
+│   ├── game/                 # Motor da simulação, renderizador 3D (renderer3d.ts), pathfinding, catálogo, áudio e saves
+│   ├── lib/                  # Cliente Supabase (save na nuvem opcional)
+│   ├── App.tsx               # Loop principal, câmera 3D, entradas de mouse/teclado/toque/gamepad e overlays
 │   ├── index.css             # Estilos base e variantes responsivas (landscape-short, touch/desktop)
 │   └── main.tsx              # Entrypoint e registro do Service Worker
 ├── index.html
@@ -96,7 +98,7 @@ parque-solar/
 
 ## Como Executar Localmente
 
-**Pré-requisitos:** Node.js (v18+)
+**Pré-requisitos:** Node.js `^20.19.0` ou `>=22.12.0` (exigência do Vite 8)
 
 1. Instale as dependências:
    ```bash
@@ -107,6 +109,8 @@ parque-solar/
    npm run dev
    ```
 3. Acesse `http://localhost:3000` no navegador.
+
+> O save na nuvem é opcional: sem configuração, o jogo salva apenas no navegador. Para ativá-lo, crie um arquivo `.env` com `VITE_SUPABASE_URL` e `VITE_SUPABASE_ANON_KEY` do seu projeto Supabase.
 
 ### Outros scripts
 
