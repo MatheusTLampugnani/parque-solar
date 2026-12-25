@@ -94,7 +94,10 @@ export class PathCache {
   ): GridPoint[] | null {
     const cacheKey = `${start.x},${start.y}->${targetId}`;
     if (this.cache.has(cacheKey)) {
-      return this.cache.get(cacheKey) ?? null;
+      const cached = this.cache.get(cacheKey) ?? null;
+      // Cópia defensiva: quem recebe a rota nunca muta a entrada do cache
+      // compartilhada com outros visitantes/funcionários.
+      return cached ? [...cached] : null;
     }
 
     const result = findPathToAny(start, targetKeys, paths, entrance);
@@ -102,8 +105,28 @@ export class PathCache {
       this.cache.clear();
     }
     this.cache.set(cacheKey, result);
-    return result;
+    return result ? [...result] : null;
   }
+}
+
+/**
+ * True se todos os waypoints restantes da rota (de `fromIndex` em diante)
+ * ainda são tiles válidos — caminho alcançável a partir da entrada ou o
+ * próprio tile da entrada. Usado para invalidar rotas após demolir/mover
+ * caminho, em vez de deixar o ator andar sobre grama/prédio.
+ */
+export function isRemainingPathValid(
+  path: GridPoint[],
+  fromIndex: number,
+  validKeys: Set<string>,
+  entrance: GridPoint
+): boolean {
+  const entranceK = tileKey(entrance.x, entrance.y);
+  for (let i = Math.max(0, fromIndex); i < path.length; i++) {
+    const k = tileKey(path[i].x, path[i].y);
+    if (k !== entranceK && !validKeys.has(k)) return false;
+  }
+  return true;
 }
 
 /**

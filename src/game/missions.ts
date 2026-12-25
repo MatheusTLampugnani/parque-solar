@@ -57,17 +57,24 @@ export const MISSION_CATALOG: MissionDef[] = [
     target: 1,
     rewardMoney: 300,
     rewardXp: 95,
+    // Contador vitalício: demolir o prédio evoluído não apaga o feito.
     evaluate: (sim) =>
-      sim.buildings.filter((b) => b.kind !== 'entrance' && b.level >= 2).length,
+      Math.max(
+        sim.lifetimeUpgradedBuildings,
+        sim.buildings.filter((b) => b.kind !== 'entrance' && b.level >= 2).length
+      ),
   },
   {
     id: 'expand_land_1',
     title: 'Novos Horizontes',
     description: 'Compre 1 novo lote de terreno (clique em um lote bloqueado).',
-    target: 3, // Starts with 2 unlocked plots
+    // O parque já nasce com 2 lotes liberados: o progresso conta só lotes
+    // COMPRADOS (0/1 no início), não 2/3 sem o jogador fazer nada. O ponto
+    // de conclusão é o mesmo de antes (3 lotes no total).
+    target: 1,
     rewardMoney: 360,
     rewardXp: 115,
-    evaluate: (sim) => sim.unlockedPlots.size,
+    evaluate: (sim) => Math.max(0, sim.unlockedPlots.size - 2),
   },
   {
     id: 'three_ride_types',
@@ -214,10 +221,15 @@ export const MISSION_CATALOG: MissionDef[] = [
     rewardMoney: 950,
     rewardXp: 280,
     minLevel: 4,
+    // Contador vitalício de embarques: demolir uma atração não apaga os
+    // embarques que ela já fez (o max cobre saves antigos sem o contador).
     evaluate: (sim) =>
-      sim.buildings
-        .filter((b) => b.kind !== 'entrance' && isRideKind(b.kind))
-        .reduce((acc, b) => acc + b.totalUses, 0),
+      Math.max(
+        sim.lifetimeRideUses,
+        sim.buildings
+          .filter((b) => b.kind !== 'entrance' && isRideKind(b.kind))
+          .reduce((acc, b) => acc + b.totalUses, 0)
+      ),
   },
   {
     id: 'guests_80',
@@ -238,7 +250,10 @@ export const MISSION_CATALOG: MissionDef[] = [
     rewardXp: 260,
     minLevel: 5,
     evaluate: (sim) =>
-      sim.buildings.filter((b) => b.kind !== 'entrance' && b.level >= 2).length,
+      Math.max(
+        sim.lifetimeUpgradedBuildings,
+        sim.buildings.filter((b) => b.kind !== 'entrance' && b.level >= 2).length
+      ),
   },
   {
     id: 'expand_land_9',
@@ -366,7 +381,10 @@ export const MISSION_CATALOG: MissionDef[] = [
     rewardXp: 310,
     minLevel: 4,
     evaluate: (sim) =>
-      sim.buildings.filter((b) => b.kind !== 'entrance' && b.level >= 3).length,
+      Math.max(
+        sim.lifetimeMaxLevelBuildings,
+        sim.buildings.filter((b) => b.kind !== 'entrance' && b.level >= 3).length
+      ),
   },
   {
     id: 'rating_90',
@@ -386,10 +404,15 @@ export const MISSION_CATALOG: MissionDef[] = [
     rewardMoney: 1450,
     rewardXp: 420,
     minLevel: 5,
+    // Contador vitalício de embarques: demolir uma atração não apaga os
+    // embarques que ela já fez (o max cobre saves antigos sem o contador).
     evaluate: (sim) =>
-      sim.buildings
-        .filter((b) => b.kind !== 'entrance' && isRideKind(b.kind))
-        .reduce((acc, b) => acc + b.totalUses, 0),
+      Math.max(
+        sim.lifetimeRideUses,
+        sim.buildings
+          .filter((b) => b.kind !== 'entrance' && isRideKind(b.kind))
+          .reduce((acc, b) => acc + b.totalUses, 0)
+      ),
   },
   {
     id: 'total_rides_10',
@@ -423,13 +446,16 @@ export function evaluateMissions(
     if (!def) continue;
     const raw = Math.max(0, Math.floor(def.evaluate(sim)));
     const current = Math.min(def.target, raw);
+    // Missão abaixo do minLevel (ex.: save antigo) mostra progresso, mas
+    // não conta como concluída/reivindicável até o parque atingir o nível.
+    const levelOk = !def.minLevel || sim.parkLevel >= def.minLevel;
     out.push({
       id: def.id,
       title: def.title,
       description: def.description,
       current,
       target: def.target,
-      completed: current >= def.target,
+      completed: levelOk && current >= def.target,
       rewardMoney: def.rewardMoney,
       rewardXp: def.rewardXp,
     });
@@ -454,14 +480,10 @@ export function pickReplacementMissions(
     existing.add(def.id);
   }
 
-  // Fallback if all level-matched missions are done: show next upcoming ones
-  for (const def of MISSION_CATALOG) {
-    if (result.length >= desiredCount) break;
-    if (completedIds.has(def.id) || existing.has(def.id)) continue;
-    result.push(def.id);
-    existing.add(def.id);
-  }
-
+  // Sem fallback acima do nível: se as missões elegíveis acabaram, o parque
+  // fica temporariamente com menos missões ativas em vez de receber uma
+  // missão de nível futuro reivindicável antes da hora. Ao subir de nível,
+  // pickReplacementMissions é chamado de novo e completa as vagas.
   return result;
 }
 

@@ -35,6 +35,66 @@ function clamp(v: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, v));
 }
 
+/** Backoff (s) antes de reavaliar tarefa paga sem saldo — sem loop por frame. */
+const NO_FUNDS_BACKOFF_SEC = 4;
+
+/**
+ * Campo transitório (não persistido) para avisar "sem saldo" uma vez por
+ * prédio, em vez de flutuar o aviso a cada reavaliação.
+ */
+type StaffWithWarnState = StaffMember & { noFundsWarnedFor?: string | null };
+
+/** Custo do reparo do mecânico (mesma fórmula na atribuição e na conclusão). */
+function mechanicRepairCost(world: StaffWorldAdapter, ride: BuildingInstance): number {
+  const full = getRepairCostForCondition(
+    ride.kind as Exclude<BuildingInstance['kind'], 'entrance'>,
+    ride.condition,
+    world.serviceUpgrades,
+    true
+  );
+  return ride.broken ? full : Math.round(full * 0.5);
+}
+
+/** Custo da reposição do estoquista (idem). */
+function stockerRestockCost(world: StaffWorldAdapter, shop: BuildingInstance): number {
+  return getRestockCostForStock(
+    shop.kind as Exclude<BuildingInstance['kind'], 'entrance'>,
+    shop.stock,
+    shop.maxStock,
+    world.serviceUpgrades
+  );
+}
+
+function canAfford(world: StaffWorldAdapter, cost: number): boolean {
+  return world.isDemoMode || world.money >= cost;
+}
+
+/**
+ * Sem saldo para a tarefa paga: não atribui, aplica backoff e avisa uma vez
+ * por prédio pelo canal já existente (texto flutuante). O aviso é rearmado
+ * quando o funcionário consegue uma tarefa paga (ver tryAssignUrgentTask).
+ */
+function deferForNoFunds(
+  world: StaffWorldAdapter,
+  member: StaffMember,
+  building: BuildingInstance,
+  label: string
+): void {
+  member.taskCheckTimer = Math.max(member.taskCheckTimer, NO_FUNDS_BACKOFF_SEC);
+  member.taskLabel = label;
+  const m = member as StaffWithWarnState;
+  if (!world.isDemoMode && m.noFundsWarnedFor !== building.id) {
+    m.noFundsWarnedFor = building.id;
+    world.spawnFloatingText(
+      building.x + building.width * 0.5,
+      building.y + building.height * 0.5,
+      'Sem saldo para o serviço!',
+      '#DC2626',
+      36
+    );
+  }
+}
+
 function getTrainingSpeedMultiplier(upgrades: ServiceUpgrades): number {
   if (upgrades.training === 1) return 1.25;
   if (upgrades.training === 2) return 1.5;
@@ -104,16 +164,15 @@ export function updateAllStaff(world: StaffWorldAdapter, simDt: number): void {
       continue;
     }
 
-    // Pick new task or patrol route. Sem rota de patrulha (isolado), o
-    // backoff de 1s evita BFS repetido a cada frame poluindo o PathCache.
+    // Pick new task or patrol route. Com backoff ativo (sem saldo, isolado
+    // sem rota), espera o timer em vez de tentar BFS a cada frame.
     if (member.taskCheckTimer > 0) {
-      if (!assignPatrolRoute(world, member)) {
-        member.taskCheckTimer = 1;
-      }
+      continue;
     } else {
       member.taskCheckTimer = 0.35 + Math.random() * 0.2;
       if (!tryAssignUrgentTask(world, member) && !assignPatrolRoute(world, member)) {
-        member.taskCheckTimer = 1;
+        // Preserva backoff maior (ex.: sem saldo) em vez de voltar a 1s.
+        member.taskCheckTimer = Math.max(member.taskCheckTimer, 1);
       }
     }
   }
@@ -127,48 +186,53 @@ function tryAssignUrgentTask(world: StaffWorldAdapter, member: StaffMember): boo
 
   if (member.role === 'janitor') {
     if (world.litter.size === 0) return false;
+    // Claimed só dentro do papel: outro zelador no mesmo lixo = trabalho
+    // duplicado; sem a antiga exceção que duplicava quando só havia 1 alvo.
     const claimed = new Set(
       world.staff
-        .filter((s) => s.id !== member.id && s.targetLitterKey)
+        .filter((s) => s.id !== member.id && s.role === 'janitor' && s.targetLitterKey)
         .map((s) => s.targetLitterKey!)
     );
 
-    let bestKey: string | null = null;
-    let bestDist = Infinity;
-
+    // Candidatos do mais perto ao mais longe; se o mais perto for
+    // inalcançável, tenta o próximo em vez de desistir.
+    const candidates: Array<{ key: string; dist: number }> = [];
     world.litter.forEach((_count, key) => {
-      if (claimed.has(key) && world.litter.size > claimed.size) return;
+      if (claimed.has(key)) return;
       const [lx, ly] = key.split(',').map(Number);
-      const d = Math.abs(lx - currTile.x) + Math.abs(ly - currTile.y);
-      if (d < bestDist) {
-        bestDist = d;
-        bestKey = key;
-      }
+      candidates.push({
+        key,
+        dist: Math.abs(lx - currTile.x) + Math.abs(ly - currTile.y),
+      });
     });
+    candidates.sort((a, b) => a.dist - b.dist);
 
-    if (!bestKey) return false;
-    const path = world.pathCache.findPath(
-      currTile,
-      `tile_${bestKey}`,
-      new Set([bestKey]),
-      world.paths,
-      ENTRANCE_POS
-    );
-    if (!path || path.length === 0) return false;
-
-    member.state = 'MOVING_TO_TASK';
-    member.targetLitterKey = bestKey;
-    member.targetBuildingId = null;
-    member.path = path;
-    member.pathIndex = 0;
-    member.taskLabel = 'Indo limpar lixo';
-    return true;
+    for (const cand of candidates) {
+      const path = world.pathCache.findPath(
+        currTile,
+        `tile_${cand.key}`,
+        new Set([cand.key]),
+        world.paths,
+        ENTRANCE_POS
+      );
+      if (!path || path.length === 0) continue;
+      member.state = 'MOVING_TO_TASK';
+      member.targetLitterKey = cand.key;
+      member.targetBuildingId = null;
+      member.path = path;
+      member.pathIndex = 0;
+      member.taskLabel = 'Indo limpar lixo';
+      return true;
+    }
+    return false;
   }
 
   if (member.role === 'mechanic') {
+    // Claimed só entre mecânicos e sem exceção: 1 atração quebrada + 2
+    // mecânicos não gera um segundo reparo (preventivo sobre condição 100).
     const claimed = new Set(
       world.staff
-        .filter((s) => s.id !== member.id && s.targetBuildingId)
+        .filter((s) => s.id !== member.id && s.role === 'mechanic' && s.targetBuildingId)
         .map((s) => s.targetBuildingId!)
     );
 
@@ -180,8 +244,14 @@ function tryAssignUrgentTask(world: StaffWorldAdapter, member: StaffMember): boo
         return a.condition - b.condition;
       });
 
+    let unaffordable: BuildingInstance | null = null;
     for (const ride of candidates) {
-      if (claimed.has(ride.id) && candidates.length > claimed.size) continue;
+      if (claimed.has(ride.id)) continue;
+      // Saldo checado ANTES de atribuir: sem dinheiro, nem sai da patrulha.
+      if (!canAfford(world, mechanicRepairCost(world, ride))) {
+        unaffordable = unaffordable ?? ride;
+        continue;
+      }
       const access = world.buildingAccessMap.get(ride.id);
       if (!access) continue;
       const path = world.pathCache.findPath(
@@ -198,17 +268,22 @@ function tryAssignUrgentTask(world: StaffWorldAdapter, member: StaffMember): boo
       member.targetLitterKey = null;
       member.path = path;
       member.pathIndex = 0;
+      (member as StaffWithWarnState).noFundsWarnedFor = null;
       const name = ride.kind === 'entrance' ? '' : BUILDING_CATALOG[ride.kind].shortName;
       member.taskLabel = ride.broken ? `Consertando ${name}` : `Revisando ${name}`;
       return true;
+    }
+    if (unaffordable) {
+      deferForNoFunds(world, member, unaffordable, 'Sem saldo para reparo');
     }
     return false;
   }
 
   if (member.role === 'stocker') {
+    // Claimed só entre estoquistas, sem duplicar a mesma loja.
     const claimed = new Set(
       world.staff
-        .filter((s) => s.id !== member.id && s.targetBuildingId)
+        .filter((s) => s.id !== member.id && s.role === 'stocker' && s.targetBuildingId)
         .map((s) => s.targetBuildingId!)
     );
 
@@ -223,8 +298,13 @@ function tryAssignUrgentTask(world: StaffWorldAdapter, member: StaffMember): boo
       )
       .sort((a, b) => a.stock / Math.max(1, a.maxStock) - b.stock / Math.max(1, b.maxStock));
 
+    let unaffordable: BuildingInstance | null = null;
     for (const shop of candidates) {
-      if (claimed.has(shop.id) && candidates.length > claimed.size) continue;
+      if (claimed.has(shop.id)) continue;
+      if (!canAfford(world, stockerRestockCost(world, shop))) {
+        unaffordable = unaffordable ?? shop;
+        continue;
+      }
       const access = world.buildingAccessMap.get(shop.id);
       if (!access) continue;
       const path = world.pathCache.findPath(
@@ -241,9 +321,13 @@ function tryAssignUrgentTask(world: StaffWorldAdapter, member: StaffMember): boo
       member.targetLitterKey = null;
       member.path = path;
       member.pathIndex = 0;
+      (member as StaffWithWarnState).noFundsWarnedFor = null;
       const name = shop.kind === 'entrance' ? '' : BUILDING_CATALOG[shop.kind].shortName;
       member.taskLabel = `Reabastecendo ${name}`;
       return true;
+    }
+    if (unaffordable) {
+      deferForNoFunds(world, member, unaffordable, 'Sem saldo para reposição');
     }
     return false;
   }
@@ -271,10 +355,17 @@ function beginStaffWork(
 
   if (member.role === 'mechanic') {
     const ride = world.buildings.find((b) => b.id === member.targetBuildingId);
-    if (!ride || (!ride.broken && ride.condition >= 95)) {
+    // Revalida a necessidade ao chegar: outro mecânico/manual já reparou.
+    if (!ride || !ride.connected || (!ride.broken && ride.condition >= 95)) {
       member.targetBuildingId = null;
       member.state = 'PATROLLING';
       member.taskLabel = 'Patrulhando atrações';
+      return;
+    }
+    if (!canAfford(world, mechanicRepairCost(world, ride))) {
+      member.targetBuildingId = null;
+      member.state = 'PATROLLING';
+      deferForNoFunds(world, member, ride, 'Sem saldo para reparo');
       return;
     }
     const maintSpeed =
@@ -293,10 +384,16 @@ function beginStaffWork(
 
   if (member.role === 'stocker') {
     const shop = world.buildings.find((b) => b.id === member.targetBuildingId);
-    if (!shop || shop.stock >= shop.maxStock) {
+    if (!shop || !shop.connected || shop.stock >= shop.maxStock) {
       member.targetBuildingId = null;
       member.state = 'PATROLLING';
       member.taskLabel = 'Verificando lojas';
+      return;
+    }
+    if (!canAfford(world, stockerRestockCost(world, shop))) {
+      member.targetBuildingId = null;
+      member.state = 'PATROLLING';
+      deferForNoFunds(world, member, shop, 'Sem saldo para reposição');
       return;
     }
     member.state = 'WORKING';
@@ -322,15 +419,19 @@ function completeStaffTask(world: StaffWorldAdapter, member: StaffMember): void 
 
   if (member.role === 'mechanic' && member.targetBuildingId) {
     const ride = world.buildings.find((b) => b.id === member.targetBuildingId);
-    if (ride && ride.kind !== 'entrance' && isRideKind(ride.kind)) {
+    // Revalida na conclusão: se já foi reparada (outro mecânico, reparo
+    // manual, upgrade), não cobra de novo por condição já restaurada.
+    if (
+      ride &&
+      ride.kind !== 'entrance' &&
+      isRideKind(ride.kind) &&
+      (ride.broken || ride.condition < 95)
+    ) {
       const wasBroken = ride.broken;
-      const cost = wasBroken
-        ? getRepairCostForCondition(ride.kind, ride.condition, world.serviceUpgrades, true)
-        : Math.round(
-            getRepairCostForCondition(ride.kind, ride.condition, world.serviceUpgrades, true) * 0.5
-          );
+      const cost = mechanicRepairCost(world, ride);
 
       if (world.isDemoMode || world.spendMoney(cost)) {
+        if (!world.isDemoMode) world.money -= cost;
         ride.condition = 100;
         ride.broken = false;
         ride.quality = getEffectiveBaseQuality(ride.kind, ride.level);
@@ -349,24 +450,25 @@ function completeStaffTask(world: StaffWorldAdapter, member: StaffMember): void 
           world.playWorkSound();
         }
         world.recomputeRating();
+      } else {
+        // Saldo caiu durante o serviço: backoff + aviso, sem reatribuir já.
+        deferForNoFunds(world, member, ride, 'Sem saldo para reparo');
       }
     }
     member.targetBuildingId = null;
     member.state = 'PATROLLING';
-    member.taskLabel = 'Patrulhando atrações';
+    if (member.taskLabel !== 'Sem saldo para reparo') {
+      member.taskLabel = 'Patrulhando atrações';
+    }
     return;
   }
 
   if (member.role === 'stocker' && member.targetBuildingId) {
     const shop = world.buildings.find((b) => b.id === member.targetBuildingId);
     if (shop && shop.kind !== 'entrance' && isShopKind(shop.kind) && shop.stock < shop.maxStock) {
-      const cost = getRestockCostForStock(
-        shop.kind,
-        shop.stock,
-        shop.maxStock,
-        world.serviceUpgrades
-      );
+      const cost = stockerRestockCost(world, shop);
       if (world.isDemoMode || world.spendMoney(cost)) {
+        if (!world.isDemoMode) world.money -= cost;
         shop.stock = shop.maxStock;
         member.tasksCompleted += 1;
         world.spawnBurst(shop.x + 0.5, shop.y + 0.5, '#22A06B', 9);
@@ -381,11 +483,15 @@ function completeStaffTask(world: StaffWorldAdapter, member: StaffMember): void 
           world.playWorkSound();
         }
         world.recomputeRating();
+      } else {
+        deferForNoFunds(world, member, shop, 'Sem saldo para reposição');
       }
     }
     member.targetBuildingId = null;
     member.state = 'PATROLLING';
-    member.taskLabel = 'Verificando lojas';
+    if (member.taskLabel !== 'Sem saldo para reposição') {
+      member.taskLabel = 'Verificando lojas';
+    }
   }
 }
 

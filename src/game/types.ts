@@ -294,6 +294,8 @@ export interface StaffMember {
   taskCheckTimer: number;
   taskLabel: string;
   tasksCompleted: number;
+  /** Dia da contratação (isenta do salário na primeira virada). */
+  hiredOnDay?: number;
   walkPhase: number;
 }
 
@@ -333,6 +335,8 @@ export interface Visitor {
   hasUmbrella: boolean;
   umbrellaColor: string;
   money: number;
+  /** Gerado sem pagar entrada (starter/demo/pós-load): orçamento limitado. */
+  freeSpawn?: boolean;
   hunger: number;
   thirst: number;
   fun: number;
@@ -508,11 +512,20 @@ export interface SaveDataV3 {
   parkRating?: number;
   prestigeCount?: number;
   eventBonusDayUntil?: number;
+  /** Progresso do evento do dia. Ausente em saves antigos. */
+  eventRidesToday?: number;
+  eventShopSalesToday?: number;
+  /** Contadores vitalícios de missões (demolir não apaga progresso). */
+  lifetimeRideUses?: number;
+  lifetimeUpgradedBuildings?: number;
+  lifetimeMaxLevelBuildings?: number;
   staff?: Array<{
     id: string;
     role: StaffRole;
     name: string;
     tasksCompleted?: number;
+    /** Dia da contratação: isenta do salário na primeira virada de dia. */
+    hiredOnDay?: number;
   }>;
   buildings: Array<{
     id: string;

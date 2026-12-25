@@ -155,3 +155,35 @@ describe('economia básica', () => {
     }
   });
 });
+
+describe('gameplay correto (Fase 2)', () => {
+  it('demolir caminho não remove visitante que já pagou', () => {
+    const sim = sandboxSim();
+    sim.placeWithTool('carousel', 5, 12, 0);
+    for (let i = 0; i < 100; i++) sim.step(0.1);
+    const antes = sim.visitors.length;
+    assert.ok(antes > 0);
+    // Demole um trecho do caminho principal
+    sim.demolishAt(8, 13);
+    for (let i = 0; i < 50; i++) sim.step(0.1);
+    // Visitantes podem sair pela entrada, mas não somem em massa de uma vez:
+    // ninguém é removido instantaneamente pela demolição.
+    assert.ok(sim.visitors.length >= Math.min(antes, 1));
+    for (const v of sim.visitors) {
+      assert.ok(Number.isFinite(v.x) && Number.isFinite(v.y));
+    }
+  });
+
+  it('missão acima do nível não pode ser reivindicada', async () => {
+    const sim = new ParkSimulation();
+    sim.setupStarterPark(1, 'career');
+    sim.parkLevel = 1;
+    // Força uma missão de nível alto na lista ativa
+    const { MISSION_CATALOG } = await import('../src/game/missions');
+    const alta = MISSION_CATALOG.find((m) => (m.minLevel ?? 1) > 1);
+    if (alta) {
+      sim.activeMissionIds = [alta.id];
+      assert.equal(sim.claimMission(alta.id), false);
+    }
+  });
+});

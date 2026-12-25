@@ -51,6 +51,7 @@ import {
   computeReachablePaths,
   getBuildingAccessTiles,
   isInBounds,
+  isRemainingPathValid,
   PathCache,
   tileKey,
 } from './pathfinding';
@@ -166,6 +167,11 @@ export class ParkSimulation {
   public eventBonusDayUntil = 0;
   public eventRidesToday = 0;
   public eventShopSalesToday = 0;
+  /** Embarques vitalícios em atrações (missões total_uses_*). */
+  public lifetimeRideUses = 0;
+  /** Prédios que já chegaram ao nível 2+ / nível 3 (missões de upgrade). */
+  public lifetimeUpgradedBuildings = 0;
+  public lifetimeMaxLevelBuildings = 0;
   public thematicZones: ThematicZoneStatus[] = [];
   private zoneBoostedBuildingIds = new Map<string, number>();
   public reviews: ParkReview[] = [];
@@ -426,6 +432,9 @@ export class ParkSimulation {
     this.eventBonusDayUntil = 0;
     this.eventRidesToday = 0;
     this.eventShopSalesToday = 0;
+    this.lifetimeRideUses = 0;
+    this.lifetimeUpgradedBuildings = 0;
+    this.lifetimeMaxLevelBuildings = 0;
     this.thematicZones = [];
     this.zoneBoostedBuildingIds.clear();
     this.reviews = [];
@@ -501,6 +510,8 @@ export class ParkSimulation {
     if (!this.activeMissionIds.includes(missionId)) return false;
     const def = getMissionById(missionId);
     if (!def) return false;
+    // minLevel vale também no claim (ex.: missão ativa vinda de save antigo).
+    if (def.minLevel && this.parkLevel < def.minLevel) return false;
     const progress = def.evaluate(this);
     if (progress < def.target) return false;
 
@@ -713,11 +724,20 @@ export class ParkSimulation {
       parkRating: Math.round(this.cachedRating),
       prestigeCount: this.prestigeCount,
       eventBonusDayUntil: this.eventBonusDayUntil,
+      // Progresso do evento do dia e contadores vitalícios de missões:
+      // sem isso, o load zerava o evento em andamento e demolir apagava
+      // progresso já feito. Campos opcionais (saves antigos sem eles).
+      eventRidesToday: this.eventRidesToday,
+      eventShopSalesToday: this.eventShopSalesToday,
+      lifetimeRideUses: this.lifetimeRideUses,
+      lifetimeUpgradedBuildings: this.lifetimeUpgradedBuildings,
+      lifetimeMaxLevelBuildings: this.lifetimeMaxLevelBuildings,
       staff: this.staff.map((s) => ({
         id: s.id,
         role: s.role,
         name: s.name,
         tasksCompleted: s.tasksCompleted,
+        hiredOnDay: s.hiredOnDay,
       })),
       buildings: this.buildings.map((b) => ({
         id: b.id,
@@ -744,7 +764,7 @@ export class ParkSimulation {
   }
 
   public loadFromStorage(slot = this.activeSlot): boolean {
-    const data = readSlotData(slot);
+    const data = readSlotData(slot) as SaveDataV3 | null;
     if (!data) return false;
 
     this.isDemoMode = false;
@@ -765,6 +785,17 @@ export class ParkSimulation {
       typeof data.prestigeCount === 'number' ? Math.max(0, data.prestigeCount) : 0;
     this.eventBonusDayUntil =
       typeof data.eventBonusDayUntil === 'number' ? data.eventBonusDayUntil : 0;
+    // Contadores do evento do dia: saves antigos não têm (começam em 0,
+    // como antes); saves novos restauram o progresso em andamento.
+    this.eventRidesToday =
+      typeof data.eventRidesToday === 'number' && Number.isFinite(data.eventRidesToday)
+        ? Math.max(0, Math.floor(data.eventRidesToday))
+        : 0;
+    this.eventShopSalesToday =
+      typeof data.eventShopSalesToday === 'number' &&
+      Number.isFinite(data.eventShopSalesToday)
+        ? Math.max(0, Math.floor(data.eventShopSalesToday))
+        : 0;
     this.lastSavedAt = data.savedAt ?? Date.now();
 
     if (data.serviceUpgrades) {
@@ -910,6 +941,9 @@ export class ParkSimulation {
               : ENTRANCE_POS;
           const spawned = this.spawnStaffInstance(s.role, s.name, spot, s.id);
           spawned.tasksCompleted = s.tasksCompleted ?? 0;
+          if (typeof s.hiredOnDay === 'number' && Number.isFinite(s.hiredOnDay)) {
+            spawned.hiredOnDay = s.hiredOnDay;
+          }
         }
       }
     }
@@ -941,6 +975,28 @@ export class ParkSimulation {
       Array.isArray(data.activeMissionIds) && data.activeMissionIds.length > 0
         ? data.activeMissionIds
         : pickReplacementMissions(this.completedMissionIds, [], this.parkLevel, 3);
+
+    // Contadores vitalícios: usa o salvo quando existe; em saves antigos,
+    // deriva do estado atual (embarques/prédios evoluídos ainda de pé), que
+    // é o melhor piso disponível — nunca abaixo do progresso visível.
+    const savedCounter = (value: unknown): number =>
+      typeof value === 'number' && Number.isFinite(value)
+        ? Math.max(0, Math.floor(value))
+        : 0;
+    this.lifetimeRideUses = Math.max(
+      savedCounter(data.lifetimeRideUses),
+      this.buildings
+        .filter((b) => b.kind !== 'entrance' && isRideKind(b.kind))
+        .reduce((acc, b) => acc + (b.totalUses || 0), 0)
+    );
+    this.lifetimeUpgradedBuildings = Math.max(
+      savedCounter(data.lifetimeUpgradedBuildings),
+      this.buildings.filter((b) => b.kind !== 'entrance' && b.level >= 2).length
+    );
+    this.lifetimeMaxLevelBuildings = Math.max(
+      savedCounter(data.lifetimeMaxLevelBuildings),
+      this.buildings.filter((b) => b.kind !== 'entrance' && b.level >= 3).length
+    );
 
     this.recomputeRating();
 
@@ -995,13 +1051,17 @@ export class ParkSimulation {
       sound.playError();
       return false;
     }
+    // O custo de contratação já é lançado como despesa de equipe hoje; por
+    // isso o funcionário novo não paga salário de novo na primeira virada
+    // de dia (ver chargeDailyUpkeepAndResetDailyRevenue).
     this.money -= def.hireCost;
     this.currentDayFinance.staffWages += def.hireCost;
     const usedNames = new Set(this.staff.map((s) => s.name));
     const available = STAFF_NAMES.filter((n) => !usedNames.has(n));
     const name = available.length > 0 ? randomItem(available) : randomItem(STAFF_NAMES);
     const spawnPt = this.reachablePathList.length > 0 ? this.reachablePathList[0] : ENTRANCE_POS;
-    this.spawnStaffInstance(role, name, spawnPt);
+    const hired = this.spawnStaffInstance(role, name, spawnPt);
+    hired.hiredOnDay = this.day;
 
     this.spawnBurst(spawnPt.x + 0.5, spawnPt.y + 0.5, def.uniformColor, 10);
     this.spawnFloatingText(
@@ -1487,6 +1547,9 @@ export class ParkSimulation {
     this.money -= cost;
     this.currentDayFinance.constructionExpense += cost;
     b.level = (b.level + 1) as 2 | 3;
+    // Contadores vitalícios das missões de upgrade (demolir não apaga).
+    if (b.level === 2) this.lifetimeUpgradedBuildings += 1;
+    if (b.level === 3) this.lifetimeMaxLevelBuildings += 1;
 
     if (isRideKind(b.kind)) {
       b.condition = 100;
@@ -1720,8 +1783,55 @@ export class ParkSimulation {
     b.height = check.height;
     this.removeTreesInRect(b.x, b.y, b.width, b.height);
     this.recomputeConnectivity();
+    this.cleanupStrandedVisitors();
     sound.playClick();
     return true;
+  }
+
+  /**
+   * Reset único de ocupantes ao mover/demolir um prédio (antes os dois
+   * caminhos divergiam: demolir não zerava queueWaitTime, mover não
+   * zerava workTimer/taskLabel do staff etc.).
+   */
+  private releaseBuildingOccupants(b: BuildingInstance): void {
+    for (const v of this.visitors) {
+      if (
+        v.usingBuildingId === b.id ||
+        v.queuingBuildingId === b.id ||
+        v.targetBuildingId === b.id
+      ) {
+        v.usingBuildingId = null;
+        v.queuingBuildingId = null;
+        v.targetBuildingId = null;
+        v.queueWaitTime = 0;
+        v.useTimer = 0;
+        v.state = 'WALKING';
+        v.path = [];
+        v.pathIndex = 0;
+        v.goalRetryTimer = Math.max(v.goalRetryTimer, 0.25);
+      }
+    }
+
+    for (const s of this.staff) {
+      if (s.targetBuildingId === b.id) {
+        s.targetBuildingId = null;
+        s.state = 'PATROLLING';
+        s.path = [];
+        s.pathIndex = 0;
+        s.workTimer = 0;
+        s.taskCheckTimer = Math.max(s.taskCheckTimer, 0.35);
+        s.taskLabel =
+          s.role === 'janitor'
+            ? 'Patrulhando caminhos'
+            : s.role === 'mechanic'
+              ? 'Patrulhando atrações'
+              : 'Verificando lojas';
+      }
+    }
+
+    b.currentRiders = [];
+    b.queue = [];
+    b.cycleTimer = 0;
   }
 
   public moveBuilding(
@@ -1742,36 +1852,14 @@ export class ParkSimulation {
       b.width = check.width;
       b.height = check.height;
       this.selection = null;
+      // Girar no lugar muda os tiles de acesso: revalida conexão/rotas.
+      this.recomputeConnectivity();
+      this.cleanupStrandedVisitors();
       sound.playClick();
       return true;
     }
 
-    for (const v of this.visitors) {
-      if (
-        v.usingBuildingId === b.id ||
-        v.queuingBuildingId === b.id ||
-        v.targetBuildingId === b.id
-      ) {
-        v.usingBuildingId = null;
-        v.queuingBuildingId = null;
-        v.targetBuildingId = null;
-        v.queueWaitTime = 0;
-        v.state = 'WALKING';
-        v.path = [];
-      }
-    }
-
-    for (const s of this.staff) {
-      if (s.targetBuildingId === b.id) {
-        s.targetBuildingId = null;
-        s.state = 'PATROLLING';
-        s.path = [];
-      }
-    }
-
-    b.currentRiders = [];
-    b.queue = [];
-    b.cycleTimer = 0;
+    this.releaseBuildingOccupants(b);
 
     this.removeTreesInRect(gx, gy, check.width, check.height);
     b.x = gx;
@@ -1878,6 +1966,10 @@ export class ParkSimulation {
       this.litter.delete(k);
       const refund = Math.round(PATH_COST * 0.5);
       this.money += refund;
+      // Reembolso com lançamento: abate a despesa de construção do dia
+      // (pode ficar negativa se a obra foi em dia anterior — o líquido do
+      // painel continua batendo com o caixa).
+      this.currentDayFinance.constructionExpense -= refund;
       this.recomputeConnectivity();
       this.cleanupStrandedVisitors();
       this.spawnBurst(gx + 0.5, gy + 0.5, '#D2C6AC', 7);
@@ -1889,28 +1981,213 @@ export class ParkSimulation {
     return false;
   }
 
-  private cleanupStrandedVisitors(): void {
-    const survivors: Visitor[] = [];
-    for (const v of this.visitors) {
-      if (v.state === 'USING_BUILDING' || v.state === 'QUEUING') {
-        survivors.push(v);
-        continue;
-      }
-      const k = tileKey(Math.floor(v.x), Math.floor(v.y));
-      const onReachablePath =
-        this.paths.has(k) &&
-        (this.reachablePaths.size === 0 || this.reachablePaths.has(k));
-      if (!onReachablePath) {
-        this.visitorMap.delete(v.id);
-        if (this.selection?.type === 'visitor' && this.selection.id === v.id) {
-          this.selection = null;
-        }
-        this.spawnBurst(v.x, v.y, '#94A3B8', 5);
-        continue;
-      }
-      survivors.push(v);
+  /** Tile onde um ator pode estar: caminho alcançável ou o tile da entrada. */
+  private isValidActorTile(gx: number, gy: number): boolean {
+    const k = tileKey(gx, gy);
+    return k === tileKey(ENTRANCE_POS.x, ENTRANCE_POS.y) || this.reachablePaths.has(k);
+  }
+
+  private routeVisitorToExit(v: Visitor): boolean {
+    const currTile: GridPoint = {
+      x: clamp(Math.floor(v.x), -12, GRID_SIZE + 11),
+      y: clamp(Math.floor(v.y), -12, GRID_SIZE - 1),
+    };
+    const exitPath = this.pathCache.findPath(
+      currTile,
+      'entrance_exit',
+      this.entranceTargetKeys,
+      this.paths,
+      ENTRANCE_POS
+    );
+    if (exitPath && exitPath.length > 0) {
+      v.state = 'LEAVING';
+      v.targetBuildingId = null;
+      v.path = exitPath;
+      v.pathIndex = 0;
+      return true;
     }
-    this.visitors = survivors;
+    return false;
+  }
+
+  /**
+   * Invalida/re-roteia rotas após mudança de conectividade (demolir/mover
+   * caminho ou prédio, girar, construir). Ninguém é removido: visitante que
+   * pagou é re-roteado ao alvo, redecide objetivo, é mandado para a saída
+   * ou espera no lugar (com timer, sem redecisão por frame) até haver
+   * caminho de novo. O tile da entrada é válido (spawn recém-chegado).
+   * `removedKeys`, quando informado, limita a checagem cara de waypoints
+   * aos atores atingidos; sem ele, faz a checagem completa.
+   */
+  private rerouteInvalidRoutes(removedKeys?: Set<string>): void {
+    const entranceK = tileKey(ENTRANCE_POS.x, ENTRANCE_POS.y);
+
+    for (const v of this.visitors) {
+      if (v.state === 'USING_BUILDING' || v.state === 'QUEUING') continue;
+      const currK = tileKey(Math.floor(v.x), Math.floor(v.y));
+      const onValidTile = this.isValidActorTile(Math.floor(v.x), Math.floor(v.y));
+      const target = v.targetBuildingId
+        ? this.buildings.find((b) => b.id === v.targetBuildingId)
+        : undefined;
+      const targetInvalid = Boolean(v.targetBuildingId && (!target || !target.connected));
+      const remainingInvalid =
+        v.path.length > v.pathIndex &&
+        !isRemainingPathValid(v.path, v.pathIndex, this.reachablePaths, ENTRANCE_POS);
+      const removedHit =
+        removedKeys !== undefined &&
+        (removedKeys.has(currK) ||
+          v.path.slice(v.pathIndex).some((pt) => removedKeys.has(tileKey(pt.x, pt.y))));
+      const needsReroute =
+        removedKeys === undefined
+          ? remainingInvalid ||
+            targetInvalid ||
+            !onValidTile ||
+            (v.state === 'LEAVING' && v.path.length === 0 && currK !== entranceK)
+          : removedHit || targetInvalid;
+      if (!needsReroute) continue;
+
+      if (v.state === 'LEAVING') {
+        if (this.routeVisitorToExit(v)) continue;
+        v.path = [];
+        v.pathIndex = 0;
+        v.goalRetryTimer = Math.max(v.goalRetryTimer, 1.5);
+        v.thought = 'Estou sem caminho para a saída...';
+        continue;
+      }
+
+      // Alvo ainda conectado: tenta rota nova até ele.
+      if (target && target.connected) {
+        const access = this.buildingAccessMap.get(target.id);
+        const currTile: GridPoint = {
+          x: clamp(Math.floor(v.x), -12, GRID_SIZE + 11),
+          y: clamp(Math.floor(v.y), -12, GRID_SIZE - 1),
+        };
+        const path = access
+          ? this.pathCache.findPath(
+              currTile,
+              `bld_${target.id}`,
+              access.keys,
+              this.paths,
+              ENTRANCE_POS
+            )
+          : null;
+        if (path && path.length > 0) {
+          v.path = path;
+          v.pathIndex = 0;
+          continue;
+        }
+      }
+
+      // Redecide objetivo (outro prédio, passeio ou saída).
+      v.targetBuildingId = null;
+      v.path = [];
+      v.pathIndex = 0;
+      this.chooseNextGoal(v);
+      if (v.path.length > 0) continue;
+
+      // Sem objetivo alcançável: manda para a saída se houver rota.
+      if (this.routeVisitorToExit(v)) {
+        v.thought = 'O caminho mudou, vou sair do parque.';
+        continue;
+      }
+
+      // Isolado (ex.: demoliram todos os caminhos): espera no lugar com
+      // backoff. Quando um caminho voltar, o retry do step redecide.
+      v.path = [];
+      v.pathIndex = 0;
+      v.goalRetryTimer = Math.max(v.goalRetryTimer, 1.5);
+      v.thought = 'Estou sem caminho... esperando o parque se reconectar.';
+    }
+
+    for (const s of this.staff) {
+      const currK = tileKey(Math.floor(s.x), Math.floor(s.y));
+      const onValidTile = this.isValidActorTile(Math.floor(s.x), Math.floor(s.y));
+      const target = s.targetBuildingId
+        ? this.buildings.find((b) => b.id === s.targetBuildingId)
+        : undefined;
+      const targetInvalid = Boolean(
+        (s.targetBuildingId && (!target || !target.connected)) ||
+          (s.targetLitterKey && !this.litter.has(s.targetLitterKey))
+      );
+      const remainingInvalid =
+        s.path.length > s.pathIndex &&
+        !isRemainingPathValid(s.path, s.pathIndex, this.reachablePaths, ENTRANCE_POS);
+      const removedHit =
+        removedKeys !== undefined &&
+        (removedKeys.has(currK) ||
+          s.path.slice(s.pathIndex).some((pt) => removedKeys.has(tileKey(pt.x, pt.y))));
+      const needsReroute =
+        removedKeys === undefined
+          ? remainingInvalid || targetInvalid
+          : removedHit || targetInvalid;
+      if (!needsReroute) continue;
+      // Trabalhando em alvo ainda válido: termina o serviço (a cobrança só
+      // acontece na conclusão, com revalidação em staff.ts).
+      if (s.state === 'WORKING' && !targetInvalid) continue;
+
+      const currTile: GridPoint = {
+        x: clamp(Math.floor(s.x), -12, GRID_SIZE + 11),
+        y: clamp(Math.floor(s.y), -12, GRID_SIZE - 1),
+      };
+      let rerouted = false;
+      if (target && target.connected) {
+        const access = this.buildingAccessMap.get(target.id);
+        const path = access
+          ? this.pathCache.findPath(
+              currTile,
+              `bld_${target.id}`,
+              access.keys,
+              this.paths,
+              ENTRANCE_POS
+            )
+          : null;
+        if (path && path.length > 0) {
+          s.path = path;
+          s.pathIndex = 0;
+          s.state = 'MOVING_TO_TASK';
+          rerouted = true;
+        }
+      } else if (s.targetLitterKey && this.litter.has(s.targetLitterKey)) {
+        const path = this.pathCache.findPath(
+          currTile,
+          `tile_${s.targetLitterKey}`,
+          new Set([s.targetLitterKey]),
+          this.paths,
+          ENTRANCE_POS
+        );
+        if (path && path.length > 0) {
+          s.path = path;
+          s.pathIndex = 0;
+          s.state = 'MOVING_TO_TASK';
+          rerouted = true;
+        }
+      }
+      if (rerouted) continue;
+
+      // Sem rota ao alvo: cancela a tarefa e volta à patrulha com backoff
+      // (updateAllStaff reatribui quando houver caminho, sem BFS por frame).
+      s.targetBuildingId = null;
+      s.targetLitterKey = null;
+      s.state = 'PATROLLING';
+      s.path = [];
+      s.pathIndex = 0;
+      s.workTimer = 0;
+      s.taskCheckTimer = Math.max(s.taskCheckTimer, 0.75);
+      s.taskLabel = onValidTile
+        ? s.role === 'janitor'
+          ? 'Patrulhando caminhos'
+          : s.role === 'mechanic'
+            ? 'Patrulhando atrações'
+            : 'Verificando lojas'
+        : 'Sem caminho no momento';
+    }
+  }
+
+  /**
+   * Nome mantido para os chamadores existentes; não remove mais ninguém —
+   * apenas re-roteia quem ficou com rota inválida (ver rerouteInvalidRoutes).
+   */
+  private cleanupStrandedVisitors(): void {
+    this.rerouteInvalidRoutes();
   }
 
   public demolishBuildingById(id: string): boolean {
@@ -1919,31 +2196,12 @@ export class ParkSimulation {
     const b = this.buildings[idx];
     if (b.kind === 'entrance') return false;
 
-    for (const v of this.visitors) {
-      if (
-        v.usingBuildingId === b.id ||
-        v.queuingBuildingId === b.id ||
-        v.targetBuildingId === b.id
-      ) {
-        v.usingBuildingId = null;
-        v.queuingBuildingId = null;
-        v.targetBuildingId = null;
-        v.state = 'WALKING';
-        v.path = [];
-      }
-    }
-
-    for (const s of this.staff) {
-      if (s.targetBuildingId === b.id) {
-        s.targetBuildingId = null;
-        s.state = 'PATROLLING';
-        s.path = [];
-      }
-    }
+    this.releaseBuildingOccupants(b);
 
     const def = BUILDING_CATALOG[b.kind];
     const refund = Math.round(def.cost * 0.5);
     this.money += refund;
+    this.currentDayFinance.constructionExpense -= refund;
     this.buildings.splice(idx, 1);
 
     if (this.selection?.type === 'building' && this.selection.id === b.id) {
@@ -2061,6 +2319,7 @@ export class ParkSimulation {
   }
 
   public recomputeConnectivity(): void {
+    const prevReachable = this.reachablePaths;
     this.pathCache.clear();
     this.buildingAccessMap.clear();
     this.reachablePaths = computeReachablePaths(ENTRANCE_POS, this.paths);
@@ -2162,6 +2421,15 @@ export class ParkSimulation {
     if (this.thematicZones.some((z) => z.id === 'garden_avenue' && z.completed)) {
       this.totalSceneryScore = clamp(this.totalSceneryScore + 15, 0, 100);
     }
+
+    // Rotas em andamento que passavam por tiles que deixaram de ser
+    // alcançáveis (ou cujo alvo desconectou) são invalidadas/re-roteadas
+    // aqui, em qualquer mudança de conectividade — não só na demolição.
+    const removedKeys = new Set<string>();
+    prevReachable.forEach((k) => {
+      if (!this.reachablePaths.has(k)) removedKeys.add(k);
+    });
+    this.rerouteInvalidRoutes(removedKeys);
   }
 
   public getConnectedRideCount(): number {
@@ -2333,11 +2601,16 @@ export class ParkSimulation {
     }
 
     const spawnPt = startTile ?? { x: ENTRANCE_POS.x, y: ENTRANCE_POS.y };
-    const startingBudget = Math.round(
-      88 + (this.parkLevel - 1) * 18 + Math.random() * 95 - (freeSpawn ? 0 : entrance.price)
-    );
+    // Visitante gratuito (starter/demo/pós-load) não pagou entrada nem é
+    // contado em totalEntered: orçamento bem menor e origem marcada, para
+    // save/load repetido não virar farm de receita com até 24 carteiras
+    // cheias a cada reload. Quem paga entra com o orçamento normal.
+    const startingBudget = freeSpawn
+      ? Math.round(14 + Math.random() * 18)
+      : Math.round(88 + (this.parkLevel - 1) * 18 + Math.random() * 95 - entrance.price);
 
     const visitor: Visitor = {
+      freeSpawn,
       id: this.genId('guest'),
       name: randomItem(VISITOR_FIRST_NAMES),
       x: spawnPt.x + 0.5,
@@ -2353,7 +2626,7 @@ export class ParkSimulation {
       balloonColor: randomItem(SHIRT_PALETTE),
       hasUmbrella: this.weather === 'rainy' && Math.random() < 0.22,
       umbrellaColor: randomItem(SHIRT_PALETTE),
-      money: Math.max(24, startingBudget),
+      money: freeSpawn ? startingBudget : Math.max(24, startingBudget),
       hunger: 66 + Math.random() * 30,
       thirst: 64 + Math.random() * 30,
       fun: 48 + Math.random() * 28,
@@ -2672,6 +2945,15 @@ export class ParkSimulation {
   private arriveAtBuilding(v: Visitor, b: BuildingInstance): void {
     if (b.kind === 'entrance' || b.kind === 'trash_bin' || isSceneryKind(b.kind)) return;
     const def = BUILDING_CATALOG[b.kind];
+    // Desconectou no caminho: não entra na fila nem é cobrado.
+    if (!b.connected) {
+      v.targetBuildingId = null;
+      v.path = [];
+      v.pathIndex = 0;
+      v.thought = `${def.name} está sem caminho até o parque!`;
+      v.goalRetryTimer = Math.max(v.goalRetryTimer, 0.5);
+      return;
+    }
     const fairPrice = getEffectiveFairPrice(b.kind, b.level);
     const capacity = getEffectiveCapacity(b.kind, b.level);
 
@@ -2763,6 +3045,18 @@ export class ParkSimulation {
   private boardRiderIntoRide(v: Visitor, b: BuildingInstance): void {
     if (b.kind === 'entrance') return;
     const def = BUILDING_CATALOG[b.kind];
+    // Defesa em profundidade: atração desconectada/quebrada não embarca
+    // nem cobra, mesmo se algum chamador esquecer de checar.
+    if (!b.connected || b.broken) {
+      v.queuingBuildingId = null;
+      v.targetBuildingId = null;
+      v.state = 'WALKING';
+      v.path = [];
+      v.pathIndex = 0;
+      v.thought = b.broken ? `${def.name} quebrou!` : `${def.name} está sem caminho!`;
+      v.goalRetryTimer = Math.max(v.goalRetryTimer, 0.5);
+      return;
+    }
     const earned = this.getEffectiveRevenue(b.price, b);
 
     v.money -= b.price;
@@ -2774,6 +3068,7 @@ export class ParkSimulation {
     b.totalRevenue += earned;
     b.dailyRevenue += earned;
     b.totalUses += 1;
+    this.lifetimeRideUses += 1;
     b.currentRiders.push(v.id);
 
     v.state = 'USING_BUILDING';
@@ -2789,6 +3084,15 @@ export class ParkSimulation {
   private chargeAndServeShop(v: Visitor, b: BuildingInstance): void {
     if (b.kind === 'entrance') return;
     const def = BUILDING_CATALOG[b.kind];
+    if (!b.connected) {
+      v.targetBuildingId = null;
+      v.state = 'WALKING';
+      v.path = [];
+      v.pathIndex = 0;
+      v.thought = `${def.name} está sem caminho até o parque!`;
+      v.goalRetryTimer = Math.max(v.goalRetryTimer, 0.5);
+      return;
+    }
 
     if (isShopKind(b.kind)) {
       if (b.stock <= 0) return;
@@ -2877,6 +3181,12 @@ export class ParkSimulation {
   }
 
   private updateRideCycles(simDt: number): void {
+    // Fumaça das atrações quebradas: o reset mora aqui, depois do teste.
+    // (Antes o step resetava smokeTimer=0,7 antes de updateRideCycles
+    // testar <=0, e a fumaça nunca aparecia.)
+    const emitSmoke = this.smokeTimer <= 0;
+    if (emitSmoke) this.smokeTimer = 0.7;
+
     for (const b of this.buildings) {
       if (b.kind === 'fountain') {
         b.animPhase += simDt * 3.4;
@@ -2887,10 +3197,27 @@ export class ParkSimulation {
       const capacity = getEffectiveCapacity(b.kind, b.level);
 
       if (b.broken) {
-        if (this.smokeTimer <= 0) {
+        if (emitSmoke) {
           this.spawnBurst(b.x + b.width * 0.5, b.y + b.height * 0.5, '#52525B', 2);
         }
         continue;
+      }
+
+      // Atração desconectada não embarca nem cobra a fila: quem esperava é
+      // liberado para redecidir (sem cobrança). Quem já está no ciclo
+      // termina o passeio já pago normalmente, abaixo.
+      if (!b.connected && b.queue.length > 0) {
+        const waiting = b.queue;
+        b.queue = [];
+        for (const vid of waiting) {
+          const v = this.visitorMap.get(vid);
+          if (!v || v.state !== 'QUEUING') continue;
+          v.queuingBuildingId = null;
+          v.state = 'WALKING';
+          v.queueWaitTime = 0;
+          v.thought = `${def.name} ficou sem caminho!`;
+          this.chooseNextGoal(v);
+        }
       }
 
       const activeMult = b.currentRiders.length > 0 ? 1.7 : 0.38;
@@ -3026,7 +3353,13 @@ export class ParkSimulation {
         }
       }
 
-      if (b.cycleTimer <= 0 && b.currentRiders.length === 0 && b.queue.length > 0) {
+      if (
+        b.connected &&
+        !b.broken &&
+        b.cycleTimer <= 0 &&
+        b.currentRiders.length === 0 &&
+        b.queue.length > 0
+      ) {
         let boarded = 0;
         while (b.queue.length > 0 && boarded < capacity) {
           const nextId = b.queue.shift()!;
@@ -3102,8 +3435,8 @@ export class ParkSimulation {
     const simDt = dt * effectiveSpeed;
     this.simTime += simDt;
 
+    // Só decrementa; quem reseta é updateRideCycles, ao emitir a fumaça.
     this.smokeTimer -= simDt;
-    if (this.smokeTimer <= 0) this.smokeTimer = 0.7;
 
     if (!this.isDemoMode) {
       this.dayTime += simDt;
@@ -3297,6 +3630,17 @@ export class ParkSimulation {
         }
       } else {
         if (v.state === 'LEAVING') {
+          // Só sai de cena ao chegar à entrada. Se a rota foi demolida no
+          // caminho, espera e tenta re-rotear (sem sumir sem explicação).
+          const atEntrance =
+            Math.floor(v.x) === ENTRANCE_POS.x && Math.floor(v.y) === ENTRANCE_POS.y;
+          if (!atEntrance) {
+            if (v.goalRetryTimer <= 0 && !this.routeVisitorToExit(v)) {
+              v.goalRetryTimer = 1.5;
+              v.thought = 'Estou sem caminho para a saída...';
+            }
+            continue;
+          }
           toRemove.add(v.id);
           if (!this.isDemoMode) {
             const rev = generateExitReview(
@@ -3411,11 +3755,27 @@ export class ParkSimulation {
     for (const b of this.buildings) {
       b.dailyRevenue = 0;
     }
-    const wages = this.getDailyStaffWages();
+    // Salários do dia que terminou (this.day já é o dia novo): quem foi
+    // contratado ontem já teve o custo de contratação lançado ontem, então
+    // não paga salário de novo nesta primeira virada.
+    let wages = 0;
+    for (const s of this.staff) {
+      if (s.hiredOnDay === this.day - 1) continue;
+      wages += STAFF_CATALOG[s.role].dailyWage;
+    }
     const totalCost = totalUpkeep + wages;
 
-    this.currentDayFinance.upkeepExpense += totalUpkeep;
-    this.currentDayFinance.staffWages += wages;
+    // Sem saldo, decisão conservadora (sem inventar falência/saldo
+    // negativo): paga o que dá — manutenção primeiro, depois salários — e
+    // o restante é perdoado. O lançamento registra só o valor EFETIVAMENTE
+    // pago, para o painel financeiro bater com o caixa.
+    const paid = Math.min(Math.max(0, this.money), totalCost);
+    const upkeepPaid = Math.min(totalUpkeep, paid);
+    const wagesPaid = paid - upkeepPaid;
+    const forgiven = totalCost - paid;
+
+    this.currentDayFinance.upkeepExpense += upkeepPaid;
+    this.currentDayFinance.staffWages += wagesPaid;
 
     // Archive completed day finance record
     this.financeHistory.push({ ...this.currentDayFinance });
@@ -3425,11 +3785,13 @@ export class ParkSimulation {
     this.currentDayFinance = createEmptyFinanceRecord(this.day);
 
     if (totalCost > 0) {
-      this.money = Math.max(0, this.money - totalCost);
-      const label =
+      this.money = Math.max(0, this.money - paid);
+      const baseLabel =
         wages > 0
-          ? `Despesas + Salários -R$ ${totalCost}`
-          : `Manutenção -R$ ${totalUpkeep}`;
+          ? `Despesas + Salários -R$ ${paid}`
+          : `Manutenção -R$ ${paid}`;
+      const label =
+        forgiven > 0 ? `${baseLabel} (R$ ${forgiven} sem saldo, perdoado)` : baseLabel;
       this.spawnFloatingText(ENTRANCE_POS.x + 0.5, ENTRANCE_POS.y - 0.5, label, '#D97706', 42);
     }
 
