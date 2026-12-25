@@ -166,6 +166,7 @@ function getGlassMaterial(color: number): THREE.MeshStandardMaterial {
       roughness: 0.12,
       metalness: 0.1,
       depthWrite: false,
+      envMapIntensity: 1.4,
     });
     glassMatCache.set(color, m);
     SHARED_MATERIALS.add(m);
@@ -184,10 +185,22 @@ function getWaterSurfaceMaterial(): THREE.MeshStandardMaterial {
       metalness: 0,
       emissive: 0x075985,
       emissiveIntensity: 0.25,
+      envMapIntensity: 1.3,
     });
     SHARED_MATERIALS.add(waterSurfaceMat);
   }
   return waterSurfaceMat;
+}
+
+let maxAnisotropy = 4;
+/** Textura procedural: sRGB, repetição e anisotropia conforme o tier. */
+function setupCanvasTexture(tex: THREE.CanvasTexture, repeat = 1): THREE.CanvasTexture {
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeat, repeat);
+  tex.anisotropy = maxAnisotropy;
+  return tex;
 }
 
 function smoothstep01(t: number): number {
@@ -209,7 +222,7 @@ function makeMat(color: number, roughness = 0.62, metalness = 0.06): THREE.MeshS
   const key = `${color}:${roughness}:${metalness}`;
   let m = matCache.get(key);
   if (!m) {
-    m = new THREE.MeshStandardMaterial({ color, roughness, metalness });
+    m = new THREE.MeshStandardMaterial({ color, roughness, metalness, envMapIntensity: 0.38 });
     matCache.set(key, m);
     SHARED_MATERIALS.add(m);
   }
@@ -241,29 +254,35 @@ let grassPlotMat: THREE.MeshStandardMaterial | null = null;
 function getGrassPlotMaterial(): THREE.MeshStandardMaterial {
   if (grassPlotMat) return grassPlotMat;
   const c = document.createElement('canvas');
-  c.width = 128;
-  c.height = 128;
+  c.width = 256; c.height = 256;
   const g = c.getContext('2d')!;
-  const colors = ['#78C257', '#6EB84E'];
-  for (let y = 0; y < 2; y++) {
-    for (let x = 0; x < 2; x++) {
-      g.fillStyle = colors[(x + y) % 2];
-      g.fillRect(x * 64, y * 64, 64, 64);
-    }
+  const colors = ['#7CC65C', '#6FB84F'];
+  for (let y = 0; y < 2; y++) for (let x = 0; x < 2; x++) {
+    g.fillStyle = colors[(x + y) % 2];
+    g.fillRect(x * 128, y * 128, 128, 128);
   }
-  // Subtle organic grass speckles
-  for (let i = 0; i < 90; i++) {
-    g.fillStyle = i % 2 === 0 ? 'rgba(255,255,255,0.06)' : 'rgba(30,80,20,0.08)';
-    const rx = (i * 37) % 124;
-    const ry = (i * 53) % 124;
-    g.fillRect(rx, ry, 3, 2);
+  for (let i = 0; i < 46; i++) {
+    const rx = (i * 67) % 256, ry = (i * 97) % 256, r = 14 + ((i * 29) % 30);
+    const grad = g.createRadialGradient(rx, ry, 2, rx, ry, r);
+    grad.addColorStop(0, i % 2 ? 'rgba(46,120,40,0.16)' : 'rgba(190,240,150,0.13)');
+    grad.addColorStop(1, 'rgba(0,0,0,0)');
+    g.fillStyle = grad;
+    g.beginPath(); g.arc(rx, ry, r, 0, Math.PI * 2); g.fill();
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(3, 3);
-  grassPlotMat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9, metalness: 0.02 });
+  const bladeTones = ['rgba(34,100,32,0.35)', 'rgba(150,220,110,0.32)', 'rgba(80,160,60,0.3)'];
+  for (let i = 0; i < 900; i++) {
+    const rx = (i * 41 + ((i * i) % 17)) % 254;
+    const ry = (i * 59 + ((i * 7) % 13)) % 250;
+    g.strokeStyle = bladeTones[i % 3];
+    g.lineWidth = 1.4;
+    g.beginPath(); g.moveTo(rx, ry + 5);
+    g.quadraticCurveTo(rx + 1.5, ry + 2, rx + ((i % 5) - 2), ry);
+    g.stroke();
+  }
+  const tex = setupCanvasTexture(new THREE.CanvasTexture(c), 3);
+  grassPlotMat = new THREE.MeshStandardMaterial({
+    map: tex, bumpMap: tex, bumpScale: 0.6, roughness: 0.95, metalness: 0, envMapIntensity: 0.18,
+  });
   SHARED_MATERIALS.add(grassPlotMat);
   return grassPlotMat;
 }
@@ -305,10 +324,68 @@ function getPathMaterial(style: 'stone' | 'brick' | 'wood'): THREE.MeshStandardM
       g.strokeRect(1, i * 16 + 1, 62, 14);
     }
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  const mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.85, metalness: 0.04 });
+  for (let i = 0; i < 130; i++) {
+    g.fillStyle = i % 2 ? 'rgba(255,255,255,0.10)' : 'rgba(60,45,30,0.10)';
+    g.fillRect((i * 29) % 62, (i * 43) % 62, 2, 2);
+  }
+  const tex = setupCanvasTexture(new THREE.CanvasTexture(c));
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex, bumpMap: tex, bumpScale: 1.4, roughness: 0.88, metalness: 0.02, envMapIntensity: 0.25,
+  });
   pathMatCache.set(style, mat);
+  SHARED_MATERIALS.add(mat);
+  return mat;
+}
+
+const wallMatCache = new Map<number, THREE.MeshStandardMaterial>();
+/** Parede com painéis sutis: cinza procedural multiplicado pela cor. */
+function getWallMaterial(color: number): THREE.MeshStandardMaterial {
+  const cached = wallMatCache.get(color);
+  if (cached) return cached;
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 128;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#f4f1ea'; g.fillRect(0, 0, 128, 128);
+  for (let x = 0; x < 128; x += 21) {
+    g.fillStyle = 'rgba(90,70,50,0.20)'; g.fillRect(x, 0, 2, 128);
+    g.fillStyle = 'rgba(255,255,255,0.35)'; g.fillRect(x + 2, 0, 2, 128);
+  }
+  g.fillStyle = 'rgba(90,70,50,0.16)'; g.fillRect(0, 62, 128, 3);
+  for (let i = 0; i < 160; i++) {
+    g.fillStyle = i % 2 ? 'rgba(0,0,0,0.05)' : 'rgba(255,255,255,0.07)';
+    g.fillRect((i * 37) % 126, (i * 53) % 126, 2, 2);
+  }
+  const tex = setupCanvasTexture(new THREE.CanvasTexture(c));
+  const mat = new THREE.MeshStandardMaterial({
+    color, map: tex, bumpMap: tex, bumpScale: 0.8, roughness: 0.72, metalness: 0.03, envMapIntensity: 0.32,
+  });
+  wallMatCache.set(color, mat);
+  SHARED_MATERIALS.add(mat);
+  return mat;
+}
+
+const roofMatCache = new Map<number, THREE.MeshStandardMaterial>();
+/** Telhado com fileiras de telhas em cinza multiplicado pela cor. */
+function getRoofMaterial(color: number): THREE.MeshStandardMaterial {
+  const cached = roofMatCache.get(color);
+  if (cached) return cached;
+  const c = document.createElement('canvas');
+  c.width = 128; c.height = 128;
+  const g = c.getContext('2d')!;
+  g.fillStyle = '#e9e4da'; g.fillRect(0, 0, 128, 128);
+  for (let row = 0; row < 8; row++) {
+    const y = row * 16, off = (row % 2) * 16;
+    for (let x = -16; x < 128; x += 32) {
+      g.fillStyle = (row + x / 32) % 2 ? 'rgba(0,0,0,0.10)' : 'rgba(255,255,255,0.10)';
+      g.fillRect(x + off, y, 30, 14);
+    }
+    g.fillStyle = 'rgba(60,40,30,0.35)'; g.fillRect(0, y + 14, 128, 2);
+  }
+  const tex = setupCanvasTexture(new THREE.CanvasTexture(c));
+  const mat = new THREE.MeshStandardMaterial({
+    color, map: tex, bumpMap: tex, bumpScale: 1.6, roughness: 0.62, metalness: 0.05, envMapIntensity: 0.4,
+  });
+  roofMatCache.set(color, mat);
   SHARED_MATERIALS.add(mat);
   return mat;
 }
@@ -328,13 +405,9 @@ function getWaterLakeMaterial(): THREE.MeshStandardMaterial {
     const ry = (i * 29) % 116;
     g.fillRect(rx, ry, 18, 3);
   }
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.repeat.set(4, 4);
+  const tex = setupCanvasTexture(new THREE.CanvasTexture(c), 4);
   waterLakeMat = new THREE.MeshStandardMaterial({
-    map: tex,
+    map: tex, bumpMap: tex, bumpScale: 2.2, envMapIntensity: 1.35,
     transparent: true,
     opacity: 0.92,
     roughness: 0.1,
@@ -791,8 +864,8 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
     }
 
     case 'haunted_house': {
-      addPart(content, SHARED_BOX, makeMat(0x4c1d95), 0, 0.62, 0, w * 0.82, 1.08, h * 0.82);
-      addPart(content, SHARED_CONE, makeMat(0x1e1b4b), 0, 1.54, 0, w * 0.92, 0.8, h * 0.92);
+      addPart(content, SHARED_BOX, getWallMaterial(0x6d4bb0), 0, 0.62, 0, w * 0.82, 1.08, h * 0.82);
+      addPart(content, SHARED_CONE, getRoofMaterial(0x35306e), 0, 1.54, 0, w * 0.92, 0.8, h * 0.92);
       // Corner turret
       addPart(content, SHARED_CYL, makeMat(0x3b0764), -0.65, 0.88, -0.65, 0.42, 1.5, 0.42);
       addPart(content, SHARED_CONE, makeMat(0x1e1b4b), -0.65, 1.82, -0.65, 0.5, 0.46, 0.5);
@@ -911,9 +984,9 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
         pizzeria: [0xdc2626, 0xfacc15],
       };
       const [bodyC, roofC] = colors[kind];
-      addPart(content, SHARED_BOX, makeMat(0xfff7e6), 0, 0.38, 0, 0.74, 0.58, 0.74);
+      addPart(content, SHARED_BOX, getWallMaterial(0xfff7e6), 0, 0.38, 0, 0.74, 0.58, 0.74);
       addPart(content, SHARED_BOX, makeMat(bodyC), 0, 0.24, 0.35, 0.76, 0.24, 0.12);
-      addPart(content, SHARED_BOX, makeMat(roofC), 0, 0.72, 0, 0.86, 0.16, 0.86);
+      addPart(content, SHARED_BOX, getRoofMaterial(roofC), 0, 0.72, 0, 0.86, 0.16, 0.86);
       addAwningStripes(content, 0.66, 0.42, 0.84, bodyC, 0xfffdf7, 5);
       // Distinct rooftop prop
       if (kind === 'food_stall') {
@@ -939,8 +1012,8 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
     }
 
     case 'restroom': {
-      addPart(content, SHARED_BOX, makeMat(0xf5efe2), 0, 0.38, 0, 0.78, 0.58, 0.78);
-      addPart(content, SHARED_BOX, makeMat(0x2a9d8f), 0, 0.72, 0, 0.86, 0.16, 0.86);
+      addPart(content, SHARED_BOX, getWallMaterial(0xf5efe2), 0, 0.38, 0, 0.78, 0.58, 0.78);
+      addPart(content, SHARED_BOX, getRoofMaterial(0x2a9d8f), 0, 0.72, 0, 0.86, 0.16, 0.86);
       addPart(content, SHARED_BOX, makeMat(0x1e293b), 0, 0.28, 0.4, 0.22, 0.42, 0.04);
       addSignPlane(content, 'WC', '#2A9D8F', '#FFFDF7', 0, 0.81, 0, 0.52, 0.24, -Math.PI / 2, 0);
       break;
@@ -1203,6 +1276,14 @@ export class ParkScene3D {
   private snowPoints: THREE.Points | null = null;
   private starPoints: THREE.Points | null = null;
   private cloudsGroup = new THREE.Group();
+  private skyDome: THREE.Mesh<THREE.SphereGeometry, THREE.ShaderMaterial> | null = null;
+  private sunDisc = new THREE.Group();
+  private moonDisc = new THREE.Group();
+  private readonly sunDir = new THREE.Vector3(0.55, 0.8, 0.45).normalize();
+  private readonly colSkyTop = new THREE.Color();
+  private readonly colSkyHorizon = new THREE.Color();
+  private readonly colTmpA = new THREE.Color();
+  private readonly colTmpB = new THREE.Color();
   private fireworkPool: FireworkParticle[] = [];
   private readonly tmpMatrix = new THREE.Matrix4();
   private readonly tmpVec3 = new THREE.Vector3();
@@ -1302,10 +1383,16 @@ export class ParkScene3D {
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 1.12;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy());
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0x8fd3f4);
     this.scene.fog = new THREE.Fog(0x8fd3f4, 38, 82);
+    // Ambiente de reflexo procedural (gradiente céu/grama): vidro, água e
+    // metais ganham brilho convincente sem HDR externo nem custo por frame.
+    this.scene.environment = this.makeEnvironmentTexture();
+    this.scene.environmentIntensity = 0.5;
 
     this.camera = new THREE.PerspectiveCamera(44, 1, 0.3, 150);
 
@@ -1325,6 +1412,7 @@ export class ParkScene3D {
     this.sunLight.shadow.camera.bottom = -26;
     this.sunLight.shadow.bias = -0.0006;
     this.sunLight.shadow.normalBias = 0.02;
+    this.sunLight.shadow.radius = 2.2;
     this.sunLight.target.position.set(9, 0, 9);
     this.scene.add(this.sunLight);
     this.scene.add(this.sunLight.target);
@@ -1480,7 +1568,7 @@ export class ParkScene3D {
     this.shadowTargetX = tx;
     this.shadowTargetZ = tz;
     this.sunLight.target.position.set(tx, 0, tz);
-    this.sunLight.position.set(tx + 22, 32, tz + 18);
+    this.sunLight.position.set(tx + this.sunDir.x * 42, this.sunDir.y * 42, tz + this.sunDir.z * 42);
     const sc = this.sunLight.shadow.camera;
     sc.left = -extent;
     sc.right = extent;
@@ -1781,31 +1869,118 @@ export class ParkScene3D {
     this.camera.lookAt(cx, 0.75, cz);
   }
 
+  private makeEnvironmentTexture(): THREE.CanvasTexture {
+    const c = document.createElement('canvas');
+    c.width = 256; c.height = 128;
+    const g = c.getContext('2d')!;
+    const grad = g.createLinearGradient(0, 0, 0, 128);
+    grad.addColorStop(0, '#7ec8f7');
+    grad.addColorStop(0.45, '#dff3ff');
+    grad.addColorStop(0.55, '#b7e3a8');
+    grad.addColorStop(1, '#4f7d3a');
+    g.fillStyle = grad; g.fillRect(0, 0, 256, 128);
+    const sun = g.createRadialGradient(190, 34, 2, 190, 34, 34);
+    sun.addColorStop(0, 'rgba(255,250,220,1)');
+    sun.addColorStop(1, 'rgba(255,250,220,0)');
+    g.fillStyle = sun; g.fillRect(140, 0, 110, 80);
+    const tex = new THREE.CanvasTexture(c);
+    tex.mapping = THREE.EquirectangularReflectionMapping;
+    tex.colorSpace = THREE.SRGBColorSpace;
+    return tex;
+  }
+
   private initSkyDecor(): void {
-    // Twinkling starfield for night time
-    const starCount = 160;
+    // Domo de céu em gradiente (shader barato, 1 draw call): topo saturado,
+    // horizonte claro e base de neblina do vale, tudo guiado pelo ciclo.
+    const skyMat = new THREE.ShaderMaterial({
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false,
+      uniforms: {
+        topColor: { value: new THREE.Color(0x3d9be9) },
+        horizonColor: { value: new THREE.Color(0xbfe6fa) },
+        bottomColor: { value: new THREE.Color(0x9fd08a) },
+      },
+      vertexShader: `varying vec3 vWorld; void main(){ vWorld=(modelMatrix*vec4(position,1.0)).xyz; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.0); }`,
+      fragmentShader: `uniform vec3 topColor; uniform vec3 horizonColor; uniform vec3 bottomColor; varying vec3 vWorld;
+        void main(){ float h=normalize(vWorld-vec3(9.0,0.0,9.0)).y;
+          vec3 col = h>0.0 ? mix(horizonColor, topColor, pow(min(h*1.6,1.0),0.72))
+                           : mix(horizonColor, bottomColor, min(-h*2.4,1.0));
+          gl_FragColor=vec4(col,1.0); }`,
+    });
+    this.skyDome = new THREE.Mesh(new THREE.SphereGeometry(72, 28, 14), skyMat);
+    this.skyDome.position.set(9, 0, 9);
+    this.skyDome.renderOrder = -10;
+    this.skyDome.frustumCulled = false;
+    this.scene.add(this.skyDome);
+
+    // Discos de sol e lua com halo aditivo, posicionados pelo ciclo.
+    const makeDisc = (color: number, glow: string, r: number): THREE.Group => {
+      const grp = new THREE.Group();
+      const disc = new THREE.Mesh(
+        new THREE.SphereGeometry(r, 20, 14),
+        new THREE.MeshBasicMaterial({ color, fog: false })
+      );
+      grp.add(disc);
+      const halo = new THREE.Sprite(getGlowSpriteMaterial(glow));
+      halo.scale.set(r * 7, r * 7, 1);
+      grp.add(halo);
+      grp.renderOrder = -9;
+      this.scene.add(grp);
+      return grp;
+    };
+    this.sunDisc = makeDisc(0xfff3b0, '#FFE27A', 2.1);
+    this.moonDisc = makeDisc(0xe8eefc, '#B9CCF5', 1.45);
+
+    // Estrelas em cúpula (só à noite, twinkle suave no updateAtmosphere).
+    const starCount = 420;
     const pos = new Float32Array(starCount * 3);
     for (let i = 0; i < starCount; i++) {
-      const angle = Math.random() * Math.PI * 2;
-      const dist = 36 + Math.random() * 28;
-      pos[i * 3 + 0] = 9 + Math.cos(angle) * dist;
-      pos[i * 3 + 1] = 10 + Math.random() * 18;
-      pos[i * 3 + 2] = 9 + Math.sin(angle) * dist;
+      const az = hash01(i, 3) * Math.PI * 2;
+      const el = 0.12 + hash01(i, 5) * 1.25;
+      const dist = 64;
+      pos[i * 3 + 0] = 9 + Math.cos(az) * Math.cos(el) * dist;
+      pos[i * 3 + 1] = Math.sin(el) * dist;
+      pos[i * 3 + 2] = 9 + Math.sin(az) * Math.cos(el) * dist;
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const mat = new THREE.PointsMaterial({ color: 0xfffbeb, size: 0.35, transparent: true, opacity: 0 });
+    const mat = new THREE.PointsMaterial({
+      color: 0xfffbeb, size: 1.7, sizeAttenuation: false, transparent: true, opacity: 0, fog: false,
+      depthWrite: false,
+    });
     this.starPoints = new THREE.Points(geo, mat);
+    this.starPoints.frustumCulled = false;
     this.fxGroup.add(this.starPoints);
 
-    // Soft low-poly clouds drifting overhead
-    const cloudMat = makeMat(0xffffff, 0.95, 0);
-    for (let i = 0; i < 6; i++) {
+    // Nuvens macias em sprites (blobs com alpha radial): baratas, sem
+    // geometria dura, tingidas pelo horário/clima no updateAtmosphere.
+    const cloudTexC = document.createElement('canvas');
+    cloudTexC.width = 128; cloudTexC.height = 64;
+    const cg = cloudTexC.getContext('2d')!;
+    for (const [bx, by, br] of [[38, 40, 24], [64, 32, 30], [90, 40, 24], [52, 44, 20], [78, 44, 20]] as const) {
+      const grad = cg.createRadialGradient(bx, by, 2, bx, by, br);
+      grad.addColorStop(0, 'rgba(255,255,255,0.95)');
+      grad.addColorStop(0.65, 'rgba(255,255,255,0.55)');
+      grad.addColorStop(1, 'rgba(255,255,255,0)');
+      cg.fillStyle = grad;
+      cg.beginPath(); cg.arc(bx, by, br, 0, Math.PI * 2); cg.fill();
+    }
+    const cloudTex = new THREE.CanvasTexture(cloudTexC);
+    cloudTex.colorSpace = THREE.SRGBColorSpace;
+    for (let i = 0; i < 9; i++) {
       const c = new THREE.Group();
-      addPart(c, SHARED_SPHERE, cloudMat, 0, 0, 0, 2.8, 1.1, 1.8, false);
-      addPart(c, SHARED_SPHERE, cloudMat, -1.2, -0.15, 0.2, 2.0, 0.85, 1.4, false);
-      addPart(c, SHARED_SPHERE, cloudMat, 1.2, -0.1, -0.2, 2.1, 0.9, 1.4, false);
-      c.position.set(-14 + i * 9, 14 + (i % 3) * 1.8, -12 + ((i * 7) % 24));
+      const n = 2 + (i % 2);
+      for (let j = 0; j < n; j++) {
+        const spr = new THREE.Sprite(new THREE.SpriteMaterial({
+          map: cloudTex, transparent: true, opacity: 0.85, depthWrite: false, fog: false,
+        }));
+        const sc = 7 + hash01(i, j) * 6;
+        spr.scale.set(sc, sc * 0.42, 1);
+        spr.position.set(j * 3.4 - n * 1.6, hash01(j, i) * 0.9, hash01(i, j + 4) * 2);
+        c.add(spr);
+      }
+      c.position.set(-16 + i * 7, 15 + (i % 3) * 2.2, -14 + ((i * 9) % 30));
       this.cloudsGroup.add(c);
     }
     this.fxGroup.add(this.cloudsGroup);
@@ -1846,6 +2021,41 @@ export class ParkScene3D {
     this.nightFactor = nightFactor;
 
     (this.scene.background as THREE.Color).copy(sky);
+    // Domo: topo mais saturado/escuro que o horizonte; base = neblina do vale.
+    if (this.skyDome) {
+      const u = this.skyDome.material.uniforms;
+      this.colSkyTop.copy(sky).lerp(this.colTmpA.setHex(isRain ? 0x5d7d99 : 0x2f8fe0), 0.55 * (1 - nightFactor));
+      this.colSkyTop.lerp(this.colTmpA.setHex(0x0d1738), nightFactor * 0.85);
+      this.colSkyHorizon.copy(sky).lerp(this.colTmpA.setHex(0xffffff), 0.32 * (1 - nightFactor));
+      (u.topColor.value as THREE.Color).copy(this.colSkyTop);
+      (u.horizonColor.value as THREE.Color).copy(this.colSkyHorizon);
+      (u.bottomColor.value as THREE.Color).copy(this.colGroundDay).lerp(this.colGroundNight, nightFactor);
+    }
+    this.scene.environmentIntensity = 0.5 - nightFactor * 0.34 - (isRain ? 0.12 : 0);
+    // Sol descreve arco leste->oeste; lua assume à noite. A luz direcional
+    // segue a mesma direção (sombras coerentes com o disco visível).
+    const sunAng = Math.PI * Math.min(1, frac / 0.8);
+    const sunEl = Math.sin(sunAng);
+    this.sunDir.set(Math.cos(sunAng) * 0.85, Math.max(0.14, sunEl), 0.45).normalize();
+    this.sunDisc.position.set(9 + this.sunDir.x * 62, this.sunDir.y * 62, 9 + this.sunDir.z * 62);
+    this.sunDisc.visible = frac < 0.82 && !isRain;
+    const moonAng = Math.PI * Math.max(0, Math.min(1, (frac - 0.72) / 0.28));
+    this.moonDisc.position.set(
+      9 - Math.cos(moonAng) * 52, 14 + Math.sin(moonAng) * 42, 9 - 26
+    );
+    this.moonDisc.visible = nightFactor > 0.25;
+    if (nightFactor > 0.6) {
+      // Luar: direção fixa suave, sombras longas e frias.
+      this.sunDir.set(-0.45, 0.75, -0.4).normalize();
+    }
+    // Posição da luz segue o sol/lua a cada frame (frustum só muda no zoom).
+    if (!Number.isNaN(this.shadowTargetX)) {
+      this.sunLight.position.set(
+        this.shadowTargetX + this.sunDir.x * 42,
+        this.sunDir.y * 42,
+        this.shadowTargetZ + this.sunDir.z * 42
+      );
+    }
     if (this.scene.fog instanceof THREE.Fog) {
       this.scene.fog.color.copy(sky);
       // Névoa acompanha clima e noite (mais perto = mais atmosfera).
@@ -1866,17 +2076,31 @@ export class ParkScene3D {
     this.renderer.toneMappingExposure = 1.12 - nightFactor * 0.1 - (isRain ? 0.04 : 0);
 
     if (this.starPoints) {
-      (this.starPoints.material as THREE.PointsMaterial).opacity = nightFactor * 0.9;
+      (this.starPoints.material as THREE.PointsMaterial).opacity =
+        nightFactor * (0.78 + 0.18 * Math.sin(timeSec * 1.7));
       this.starPoints.visible = nightFactor > 0.05;
     }
     for (let i = 0; i < this.cloudsGroup.children.length; i++) {
       const c = this.cloudsGroup.children[i];
-      c.position.x = ((-20 + i * 9 + timeSec * 0.35) % 54) - 18;
-      c.visible = nightFactor < 0.75;
+      c.position.x = ((-24 + i * 7 + timeSec * (isRain ? 0.9 : 0.35)) % 58) - 20;
+      c.visible = nightFactor < 0.85;
+      // Tingimento por horário/clima sem alocar: reusa colTmpB.
+      this.colTmpB.setHex(isRain ? 0x8fa3b5 : 0xffffff)
+        .lerp(this.colTmpA.setHex(0xffc9a3), sunsetFactor * 0.65)
+        .lerp(this.colTmpA.setHex(0x35406b), nightFactor * 0.8);
+      for (const spr of c.children) {
+        const m = (spr as THREE.Sprite).material as THREE.SpriteMaterial;
+        m.color.copy(this.colTmpB);
+        m.opacity = (isRain ? 0.92 : 0.82) * (1 - nightFactor * 0.45);
+      }
     }
     if (waterLakeMat?.map) {
       waterLakeMat.map.offset.x = (timeSec * 0.04) % 1;
       waterLakeMat.map.offset.y = (timeSec * 0.025) % 1;
+      waterLakeMat.emissiveIntensity = 0.14 + 0.08 * Math.sin(timeSec * 1.3) + nightFactor * 0.12;
+    }
+    if (waterSurfaceMat) {
+      waterSurfaceMat.emissiveIntensity = 0.2 + 0.1 * Math.sin(timeSec * 1.8) + nightFactor * 0.15;
     }
     return nightFactor >= 0.65;
   }
