@@ -1406,6 +1406,163 @@ function kindIsLoop(kind: BuildingKind): boolean {
   return kind === 'mega_looping';
 }
 
+/** Detalhe de modelagem dos serviços (lojas, banheiro, lixeira). */
+function addShopDetails(content: THREE.Group, b: BuildingInstance, isNight: boolean): void {
+  const steel = makeMat(0x64748b, 0.45, 0.4);
+  const wood = makeMat(0xb77942, 0.8);
+  const white = makeMat(0xfffdf7, 0.55);
+  const gold = makeMat(0xfacc15, 0.3, 0.45);
+
+  if (b.kind === 'trash_bin') {
+    // Tampa articulada, faixa, saco preto e papelzinho ao lado
+    const lid = finePart(content, SHARED_CYL, makeMat(0x2563eb, 0.55), 0, 0.56, -0.04, 0.36, 0.06, 0.36);
+    lid.rotation.x = -0.18;
+    finePart(content, SHARED_TORUS, white, 0, 0.4, 0, 0.34, 0.34, 0.34).rotation.x = Math.PI / 2;
+    finePart(content, SHARED_SPHERE, makeMat(0x1f2937, 0.9), 0.05, 0.5, 0.08, 0.2, 0.14, 0.2);
+    finePart(content, SHARED_SPHERE, white, 0.3, 0.06, 0.22, 0.09, 0.09, 0.09);
+    addSignPlane(content, '♻', '#2563EB', '#FFFDF7', 0, 0.26, 0.175, 0.18, 0.18);
+    return;
+  }
+  if (b.kind === 'restroom') {
+    // Duas portas com placas, janelinhas altas, telhado de duas águas e rampa
+    for (const sx of [-0.2, 0.2]) {
+      addPart(content, SHARED_BOX, makeMat(sx < 0 ? 0x2563eb : 0xec4899, 0.6),
+        sx, 0.3, 0.41, 0.3, 0.52, 0.05, false);
+      finePart(content, SHARED_SPHERE, gold, sx + (sx < 0 ? 0.1 : -0.1), 0.3, 0.45, 0.05, 0.05, 0.05);
+      finePart(content, SHARED_BOX, getGlassMaterial(0xbae6fd), sx, 0.62, 0.41, 0.2, 0.12, 0.04);
+    }
+    addSignPlane(content, '♂', '#2563EB', '#FFFDF7', -0.2, 0.52, 0.445, 0.16, 0.16);
+    addSignPlane(content, '♀', '#EC4899', '#FFFDF7', 0.2, 0.52, 0.445, 0.16, 0.16);
+    const roofL = addPart(content, SHARED_BOX, getRoofMaterial(0x2a9d8f), -0.22, 0.86, 0, 0.52, 0.07, 0.92, false);
+    roofL.rotation.z = 0.42;
+    const roofR = addPart(content, SHARED_BOX, getRoofMaterial(0x2a9d8f), 0.22, 0.86, 0, 0.52, 0.07, 0.92, false);
+    roofR.rotation.z = -0.42;
+    const ramp = finePart(content, SHARED_BOX, makeMat(0xcbd5e1, 0.85), 0, 0.05, 0.52, 0.7, 0.05, 0.24);
+    ramp.rotation.x = 0.18;
+    bulbLine(content, -0.4, 0.78, 0.46, 0.4, 0.78, 0.46, 7, isNight, 1);
+    return;
+  }
+
+  // Lojas: balcão com vitrine, prateleiras, cardápio, caixa e atendente
+  const accents: Partial<Record<BuildingKind, number>> = {
+    food_stall: 0xf59e0b, drink_stall: 0x1ba6b8, ice_cream_stall: 0xf472b6,
+    souvenir_shop: 0xd97706, pizzeria: 0xdc2626,
+  };
+  const accent = accents[b.kind] ?? 0xf59e0b;
+  addPart(content, SHARED_BOX, wood, 0, 0.34, 0.44, 0.84, 0.06, 0.2, false);
+  finePart(content, SHARED_BOX, getGlassMaterial(0xbae6fd), 0, 0.46, 0.46, 0.72, 0.2, 0.04);
+  for (const sx of [-0.4, 0.4]) {
+    addPart(content, SHARED_CYL, steel, sx, 0.42, 0.44, 0.04, 0.62, 0.04, false);
+  }
+  // Prateleiras com produtos coloridos atrás do vidro
+  const prodColors = [0xef4444, 0xf59e0b, 0x22c55e, 0x38bdf8, 0xa855f7, 0xf472b6];
+  for (let shelf = 0; shelf < 2; shelf++) {
+    finePart(content, SHARED_BOX, wood, 0, 0.4 + shelf * 0.16, 0.36, 0.68, 0.03, 0.12);
+    for (let i = 0; i < 5; i++) {
+      finePart(content, SHARED_BOX,
+        makeMat(prodColors[(i + shelf * 2) % prodColors.length], 0.6),
+        -0.26 + i * 0.13, 0.47 + shelf * 0.16, 0.36, 0.08, 0.11, 0.08);
+    }
+  }
+  // Cardápio lateral + caixa registradora + atendente
+  const menu = finePart(content, SHARED_BOX, makeMat(0x1f2937, 0.7), 0.52, 0.34, 0.34, 0.05, 0.52, 0.34);
+  menu.rotation.y = -0.35;
+  addSignPlane(content, 'MENU', '#1F2937', '#FDE68A', 0.545, 0.4, 0.34, 0.26, 0.4, 0, Math.PI / 2 - 0.35);
+  finePart(content, SHARED_BOX, makeMat(0x334155, 0.5, 0.3), -0.3, 0.42, 0.42, 0.16, 0.12, 0.14);
+  finePart(content, SHARED_BOX,
+    isNight ? makeEmissiveMat(0xa7f3d0, 0x34d399, 1.1) : makeMat(0xa7f3d0, 0.4),
+    -0.3, 0.5, 0.47, 0.12, 0.07, 0.03);
+  addRider(content, 0.18, 0.48, 0.28, Math.floor(idHash01(b.id, 15) * 6), false);
+  finePart(content, SHARED_CYL, makeMat(accent, 0.6), 0.18, 0.72, 0.28, 0.13, 0.07, 0.13);
+
+  // Prop gigante reconhecível por tipo (reforço do que já existe no teto)
+  if (b.kind === 'food_stall') {
+    // Hamburguer na lateral: pães, alface, queijo e carne
+    const burger = new THREE.Group();
+    burger.position.set(-0.52, 0.3, 0.3);
+    finePart(burger, SHARED_CYL, makeMat(0xf59e0b, 0.65), 0, 0.14, 0, 0.3, 0.09, 0.3);
+    finePart(burger, SHARED_CYL, makeMat(0x22c55e, 0.7), 0, 0.08, 0, 0.33, 0.04, 0.33);
+    finePart(burger, SHARED_CYL, makeMat(0xfacc15, 0.6), 0, 0.04, 0, 0.32, 0.03, 0.32);
+    finePart(burger, SHARED_CYL, makeMat(0x7c2d12, 0.75), 0, 0, 0, 0.3, 0.07, 0.3);
+    finePart(burger, SHARED_CYL, makeMat(0xd97706, 0.65), 0, -0.07, 0, 0.3, 0.07, 0.3);
+    markAnim(burger, 'bob', 0.03, 1.8);
+    content.add(burger);
+  } else if (b.kind === 'drink_stall') {
+    // Copo gigante com tampa, canudo dobrado e bolhas
+    const cup = new THREE.Group();
+    cup.position.set(-0.52, 0.32, 0.3);
+    finePart(cup, SHARED_CYL, makeMat(0x38bdf8, 0.35), 0, 0, 0, 0.26, 0.42, 0.26);
+    finePart(cup, SHARED_CYL, white, 0, 0.24, 0, 0.28, 0.06, 0.28);
+    const straw = finePart(cup, SHARED_CYL, makeMat(0xef4444, 0.55), 0.07, 0.42, 0, 0.045, 0.34, 0.045);
+    straw.rotation.z = -0.25;
+    for (let i = 0; i < 4; i++) {
+      finePart(cup, SHARED_SPHERE, white, -0.07 + (i % 2) * 0.13, -0.1 + i * 0.08, 0.12, 0.045, 0.045, 0.045);
+    }
+    markAnim(cup, 'bob', 0.03, 1.8);
+    content.add(cup);
+  } else if (b.kind === 'ice_cream_stall') {
+    // Vitrine de sabores + cone com duas bolas e cereja na lateral
+    const flavors = [0xf472b6, 0xfff7e6, 0x92400e, 0xa7f3d0];
+    flavors.forEach((c, i) => {
+      finePart(content, SHARED_SPHERE, makeMat(c, 0.55), -0.24 + i * 0.16, 0.42, 0.5, 0.13, 0.1, 0.13);
+    });
+    const cone = new THREE.Group();
+    cone.position.set(0.54, 0.42, 0.3);
+    cone.rotation.z = 0.15;
+    finePart(cone, SHARED_CONE, makeMat(0xd99b52, 0.75), 0, -0.16, 0, 0.22, 0.34, 0.22)
+      .rotation.x = Math.PI;
+    finePart(cone, SHARED_SPHERE, makeMat(0xf472b6, 0.55), 0, 0.08, 0, 0.24, 0.22, 0.24);
+    finePart(cone, SHARED_SPHERE, makeMat(0xdc2626, 0.4), 0, 0.24, 0, 0.08, 0.08, 0.08);
+    markAnim(cone, 'sway', 0.08, 1.6);
+    content.add(cone);
+  } else if (b.kind === 'pizzeria') {
+    // Forno a lenha com boca acesa + fatia gigante girando devagar
+    addPart(content, SHARED_BOX, makeMat(0xb45309, 0.85), -0.52, 0.26, 0.18, 0.34, 0.44, 0.4, false);
+    finePart(content, SHARED_CYL,
+      isNight ? makeEmissiveMat(0xf97316, 0xea580c, 1.6) : makeMat(0x431407, 0.8),
+      -0.52, 0.28, 0.39, 0.2, 0.05, 0.2).rotation.x = Math.PI / 2;
+    finePart(content, SHARED_CYL, steel, -0.52, 0.62, 0.1, 0.09, 0.3, 0.09);
+    const slice = new THREE.Group();
+    slice.position.set(0.54, 0.52, 0.3);
+    const tri = finePart(slice, SHARED_CONE, makeMat(0xfacc15, 0.6), 0, 0, 0, 0.34, 0.44, 0.06);
+    tri.rotation.x = Math.PI;
+    finePart(slice, SHARED_CYL, makeMat(0xd97706, 0.65), 0, 0.24, 0, 0.36, 0.08, 0.08)
+      .rotation.z = Math.PI / 2;
+    for (const [px, py] of [[-0.07, 0.08], [0.07, 0.02], [0, -0.12]] as const) {
+      finePart(slice, SHARED_CYL, makeMat(0xdc2626, 0.55), px, py, 0.045, 0.09, 0.03, 0.09)
+        .rotation.x = Math.PI / 2;
+    }
+    markAnim(slice, 'spinY', 1, 0.9);
+    content.add(slice);
+  } else if (b.kind === 'souvenir_shop') {
+    // Vitrine com pelúcias, chaveiros e camisetas penduradas
+    for (let i = 0; i < 3; i++) {
+      const x = -0.24 + i * 0.24;
+      finePart(content, SHARED_SPHERE, makeMat(prodColors[i + 1], 0.8), x, 0.44, 0.5, 0.15, 0.16, 0.13);
+      finePart(content, SHARED_SPHERE, makeMat(prodColors[i + 1], 0.8), x - 0.07, 0.56, 0.5, 0.07, 0.07, 0.07);
+      finePart(content, SHARED_SPHERE, makeMat(prodColors[i + 1], 0.8), x + 0.07, 0.56, 0.5, 0.07, 0.07, 0.07);
+    }
+    beam(content, steel, -0.44, 0.68, 0.52, 0.44, 0.68, 0.52, 0.025, true);
+    for (let i = 0; i < 4; i++) {
+      const shirt = finePart(content, SHARED_BOX, makeMat(prodColors[i], 0.8),
+        -0.33 + i * 0.22, 0.56, 0.52, 0.16, 0.2, 0.03);
+      markAnim(shirt, 'sway', 0.06, 1.7, i * 0.8);
+    }
+  }
+
+  if (b.level >= 2) {
+    bulbLine(content, -0.42, 0.82, 0.46, 0.42, 0.82, 0.46, 9, isNight, 2);
+    for (const sx of [-0.46, 0.46]) {
+      finePart(content, SHARED_SPHERE, gold, sx, 0.86, 0.44, 0.09, 0.09, 0.09);
+    }
+  }
+  if (b.level >= 3) {
+    const star = finePart(content, SHARED_SPHERE,
+      isNight ? makeEmissiveMat(0xfacc15, 0xfacc15, 1.9) : gold, 0, 1.02, 0.44, 0.13, 0.13, 0.13);
+    markAnim(star, 'pulse', 0.3, 2.6);
+  }
+}
+
 function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group {
   const root = new THREE.Group();
   const w = b.width;
@@ -2023,6 +2180,7 @@ function buildBuildingMesh3D(b: BuildingInstance, isNight: boolean): THREE.Group
 
   // Camada de modelagem detalhada por categoria
   if (isRideKind(kind)) addRideDetails(content, b, isNight);
+  else if (isShopKind(kind) || kind === 'restroom' || kind === 'trash_bin') addShopDetails(content, b, isNight);
 
   // Acabamento genérico por categoria: luzinhas e janelas nas lojas,
   // cerca nas atrações grandes — detalhe que lê de longe sem custo alto.
